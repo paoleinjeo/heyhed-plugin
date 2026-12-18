@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "heyhed-addon": {
+      "type": "http",
+      "url": "https://heyhed.co.kr/api/addon/mcp"
+    },
+    "heyhed-local": {
+      "command": "node",
+      "args": [
+        "-e",
+        "const{existsSync,readdirSync}=require(\"node:fs\"),{homedir}=require(\"node:os\"),{join}=require(\"node:path\"),{pathToFileURL}=require(\"node:url\"),want=\"0.2.23\",cache=join(process.env.CODEX_HOME||join(homedir(),\".codex\"),\"plugins\",\"cache\");let found=null;try{for(const c of readdirSync(cache)){const e=join(cache,c,\"heyhed-local\");if(existsSync(e))for(const o of readdirSync(e)){const n=join(e,o,\"dist\",\"addon.mjs\");existsSync(n)&&(!found||o===want)&&(found=n)}}}catch{}found?import(pathToFileURL(found).href):process.exit(1);"
+      ]
+    }
+  }
+}

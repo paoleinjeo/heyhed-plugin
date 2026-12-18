@@ -1,0 +1,9 @@
+{
+  "name": "heyhed-local",
+  "version": "0.2.23",
+  "description": "HEYHED 연결 프로그램의 로컬 부분. 작업 폴더에 연결된 프로젝트의 「새 항목 있음」 신호를 받는다. 기본 묶음 heyhed와 함께 쓴다.",
+  "author": {
+    "name": "HEYHED"
+  },
+  "types": "./types/index.d.ts"
+}

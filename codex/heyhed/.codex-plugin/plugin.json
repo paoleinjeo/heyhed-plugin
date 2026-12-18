@@ -1,0 +1,16 @@
+{
+  "name": "heyhed",
+  "version": "0.1.16",
+  "description": "HEYHED 연결 프로그램. 개인 AI 작업 환경에서 HEYHED에 로그인하고 작업 폴더를 프로젝트에 연결한다.",
+  "author": { "name": "HEYHED" },
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "HEYHED",
+    "shortDescription": "HEYHED에 로그인하고 작업 폴더를 프로젝트에 연결한다",
+    "longDescription": "개인 AI 작업 환경에서 HEYHED 서버에 로그인하고, 지금 작업 폴더를 HEYHED 프로젝트에 연결한다. 실행 코드는 들어 있지 않고, 서버 주소와 연결 안내 글만 들어 있다.",
+    "developerName": "HEYHED",
+    "category": "Productivity",
+    "capabilities": ["Interactive", "Write"]
+  }
+}
