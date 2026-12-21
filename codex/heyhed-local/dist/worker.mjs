@@ -5455,13 +5455,30 @@ function connectRealtime(first, accessToken) {
   };
 }
 
+// src/core/panel-view.ts
+function serverUrl(value) {
+  if (typeof value !== "string") return null;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return null;
+  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") return null;
+  const out = `${url.origin}${url.pathname}`.replace(/\/+$/, "");
+  return /^[A-Za-z0-9.:/[\]_~%-]+$/.test(out) ? out : null;
+}
+
 // src/core/ticket.ts
 var nonEmpty = (value) => typeof value === "string" && value.length > 0;
 function parseTicket(value) {
   if (!value || typeof value !== "object") return null;
   const v = value;
   const expiresAt = typeof v.expires_at === "string" ? Date.parse(v.expires_at) : Number.NaN;
-  if (!nonEmpty(v.ticket) || Number.isNaN(expiresAt) || !nonEmpty(v.topic) || !nonEmpty(v.event) || !nonEmpty(v.supabase_url) || !/^https?:\/\//.test(v.supabase_url) || !nonEmpty(v.publishable_key)) {
+  const supabaseUrl = serverUrl(v.supabase_url);
+  if (!nonEmpty(v.ticket) || Number.isNaN(expiresAt) || !nonEmpty(v.topic) || !nonEmpty(v.event) || supabaseUrl === null || !nonEmpty(v.publishable_key)) {
     return null;
   }
   return {
@@ -5469,7 +5486,7 @@ function parseTicket(value) {
     expiresAt,
     topic: v.topic,
     event: v.event,
-    supabaseUrl: v.supabase_url.replace(/\/+$/, ""),
+    supabaseUrl,
     publishableKey: v.publishable_key
   };
 }
@@ -5479,7 +5496,7 @@ var APP = "codex";
 var PLUGIN_NAME = LOCAL_PLUGIN;
 var TICKET_TOOL = "heyhed_addon_signal_ticket";
 var UNREAD_TOOL = "heyhed_addon_unread_count";
-var VERSION = true ? "0.2.23" : "dev";
+var VERSION = true ? "0.2.26" : "dev";
 var arg = (name) => {
   const at = process.argv.indexOf(`--${name}`);
   return at > 0 ? process.argv[at + 1] ?? "" : "";

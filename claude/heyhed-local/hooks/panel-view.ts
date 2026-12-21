@@ -59,9 +59,29 @@ export type PanelViewData = {
  * 아직 받지 못했거나 모양이 틀리면 플러그인을 빌드할 때 넣은 주소(`fallback`)를 쓴다.
  */
 export function webInboxUrl(view: { web_url?: unknown } | null | undefined, fallback: string): string {
-  const base = view?.web_url;
-  if (typeof base !== "string" || !/^https?:\/\/[^\s/]+(\/[^\s]*)?$/.test(base)) return fallback;
-  return `${base.replace(/\/+$/, "")}/projects`;
+  const base = serverUrl(view?.web_url);
+  return base === null ? fallback : `${base}/projects`;
+}
+
+/**
+ * 서버가 알려 준 주소(웹 주소 · 실시간 알림 주소)를 쓸 수 있으면 끝의 `/`를 뗀 주소, 아니면 null.
+ * 오가는 길에서 바꿔치기되지 않게 https만 받는다. 이 컴퓨터에서 띄운 서버(localhost · 127.0.0.1 · [::1])만 http도 받는다.
+ * 사용자 정보 · 물음(`?`) · 조각(`#`)이 붙은 주소와, 영문 · 숫자 · 주소 기호 밖의 글자가 든 주소는 받지 않는다
+ * (Windows에서 주소를 열 때 명령 줄의 특수 문자로 읽히지 않게 한다).
+ */
+export function serverUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return null;
+  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") return null;
+  const out = `${url.origin}${url.pathname}`.replace(/\/+$/, "");
+  return /^[A-Za-z0-9.:/[\]_~%-]+$/.test(out) ? out : null;
 }
 
 /** 답장하기를 누른 뒤의 물음. */
@@ -449,9 +469,22 @@ export function threadsToRead(input: Pick<PanelInput, "view" | "open" | "message
   return wanted;
 }
 
-/** 답장하기가 입력칸에 채우는 문장(보내지 않는다). */
+/** 입력칸에 넣는 팀원 · 프로젝트 이름의 최대 길이. 넘으면 자르고 「…」를 붙인다. */
+export const NAME_IN_PROMPT_MAX = 50;
+
+/**
+ * 입력칸에 넣는 이름(팀원이 정한 글)을 한 줄로 편다. 줄바꿈 · 보이지 않는 글자를 빈칸으로 바꾸고 길이를 줄여,
+ * 사용자가 입력칸에서 보는 글과 개인 AI가 받는 글이 같게 한다. 작은따옴표(‘ ’)는 감싼 따옴표를 닫지 못하게 '로 바꾼다.
+ */
+export function nameInPrompt(value: string): string {
+  const line = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim().replace(/[‘’]/g, "'");
+  const chars = [...line];
+  return chars.length > NAME_IN_PROMPT_MAX ? `${chars.slice(0, NAME_IN_PROMPT_MAX).join("")}…` : line;
+}
+
+/** 답장하기가 입력칸에 채우는 문장(보내지 않는다). 사용자가 읽고 보내므로 이름은 그대로 보이되 한 줄로 편다(`nameInPrompt`). */
 export function replyText(project: PanelProjectData, thread: PanelThreadData): string {
-  return `HEYHED 질의응답 쓰레드에 답장하려고 해. ‘${project.name} #${project.identifier}’ 프로젝트에서 ${thread.counterpart_name}님과 주고받은 쓰레드야(thread_id: ${thread.thread_id}). 쓰레드를 읽고 답장을 같이 정리해 줘.`;
+  return `HEYHED 질의응답 쓰레드에 답장하려고 해. ‘${nameInPrompt(project.name)} #${nameInPrompt(project.identifier)}’ 프로젝트에서 ${nameInPrompt(thread.counterpart_name)}님과 주고받은 쓰레드야(thread_id: ${nameInPrompt(thread.thread_id)}). 쓰레드를 읽고 답장을 같이 정리해 줘.`;
 }
 
 /**

@@ -103,13 +103,19 @@ const NODE_PLACES = ['node', '/opt/homebrew/bin/node', '/usr/local/bin/node', 'C
 
 type Said = { event?: string; why?: string; environment_id?: unknown; folder_id?: unknown; drop?: unknown }
 
-/** Node.js 22 이상과 홈 폴더(알림 파일이 있는 곳)를 찾는다. */
+/**
+ * 이름만으로 실행하는 명령의 작업 폴더. Windows는 이름만 주면 작업 폴더를 먼저 찾으므로,
+ * 사용자가 연 프로젝트 폴더(남이 준 저장소일 수 있다)가 아니라 이 플러그인의 폴더에서 실행한다.
+ */
+const ownFolder = ($: EngineInterface): { cwd: string } => ({ cwd: $.plugin.root })
+
+/** Node.js 22 이상과 홈 폴더(알림 파일이 있는 곳)를 찾는다. `node`는 찾은 Node.js의 전체 경로다. */
 async function findNode($: EngineInterface): Promise<{ node: string; home: string } | null> {
   for (const place of NODE_PLACES) {
     try {
-      const { exitCode, stdout } = await $.process.run([place, '-p', `process.versions.node + '\\n' + require('os').homedir()`], { timeoutMs: 10000 })
-      const [version = '', home = ''] = stdout.trim().split('\n')
-      if (exitCode === 0 && Number(version.split('.')[0]) >= 22 && home) return { node: place, home: home.trim() }
+      const { exitCode, stdout } = await $.process.run([place, '-p', `process.versions.node + '\\n' + require('os').homedir() + '\\n' + process.execPath`], { timeoutMs: 10000, ...ownFolder($) })
+      const [version = '', home = '', path = ''] = stdout.trim().split('\n').map((line) => line.trim())
+      if (exitCode === 0 && Number(version.split('.')[0]) >= 22 && home && path) return { node: path, home }
     } catch {
       // 여기에는 없다.
     }
@@ -203,7 +209,7 @@ let seen: number | null = null
 let aliveCheck: { pid: number; alive: boolean } | null = null
 async function isAlive($: EngineInterface, pid: number): Promise<boolean> {
   try {
-    return (await $.process.run(['kill', '-0', String(pid)], { timeoutMs: 3000 })).exitCode === 0
+    return (await $.process.run(['kill', '-0', String(pid)], { timeoutMs: 3000, ...ownFolder($) })).exitCode === 0
   } catch {
     return true // 확인할 수 없는 컴퓨터(kill이 없는 곳)면 상태 파일을 그대로 믿는다.
   }
@@ -506,7 +512,7 @@ async function openUrl($: EngineInterface, url: string): Promise<boolean> {
   const info = await $.session.info()
   const argv = info.platform === 'windows' ? ['cmd', '/c', 'start', '""', url] : info.platform === 'macos' ? ['/usr/bin/open', url] : ['xdg-open', url]
   try {
-    return (await $.process.run(argv, { timeoutMs: 10000 })).exitCode === 0
+    return (await $.process.run(argv, { timeoutMs: 10000, ...ownFolder($) })).exitCode === 0
   } catch {
     return false
   }
