@@ -46,13 +46,13 @@ folder id 파일(작업 폴더의 `.heyhed/folder.json`):
 ## 3. 순서: 로그인 → 프로젝트 고르기 → 작업 폴더 연결
 
 1. 서버 로그인: `heyhed_` tool이 보이지 않거나 인증이 필요하다고 하면 서버 로그인이 먼저다(로그인 상태는 `codex -c features.secret_auth_storage=true mcp list`의 `heyhed` 줄에서 본다). 사용자에게 알리고 `codex -c features.secret_auth_storage=true mcp login heyhed`를 실행해 로그인을 시작한다.
-   - Codex 앱은 MCP 서버 로그인을 앱 쪽 저장소(`features.secret_auth_storage`)에서 읽는다. 셸의 `codex`는 이 설정 없이 다른 저장소(키체인)에 저장한다. 그래서 `codex mcp list` · `codex mcp login`에는 늘 `-c features.secret_auth_storage=true`를 붙인다. 붙이지 않으면 로그인이 끝나도 앱에는 로그인되지 않은 것으로 보여, 새 대화를 열어도 `heyhed_` tool이 나오지 않고 로그인만 되풀이된다.
+   - Codex 앱은 MCP 서버 로그인을 앱 쪽 저장소(`features.secret_auth_storage`)에서 읽는다. 셸의 `codex`는 이 설정 없이 다른 저장소(키체인)에 저장한다. 그래서 `codex mcp list` · `codex mcp login`에는 늘 `-c features.secret_auth_storage=true`를 붙인다. 붙이지 않으면 로그인이 끝나도 앱에는 로그인되지 않은 것으로 보여, 새 세션을 열어도 `heyhed_` tool이 나오지 않고 로그인만 되풀이된다.
    브라우저가 열리고 사용자가 구글 계정으로 로그인한다. 로그인은 사용자가 한다. 서버 로그인만으로는 HEYHED 연결이 끝난 것이 아니다(로그인 화면에 「Connected」가 보여도 그렇다). 이것을 사용자에게 알리고, 로그인이 끝나면 「계속」이라고 입력해 달라고 한다.
 
-   로컬 부분(플러그인 `heyhed-local`)이 설치되어 있으면 서버가 하나 더 있다(`codex -c features.secret_auth_storage=true mcp list`의 `heyhed-addon` 줄). 이 로그인이 없으면 새 항목 신호를 받지 못하고 HEYHED 패널도 쓰레드를 읽지 못한다. 그 서버의 tool(`heyhed_addon_`으로 시작)은 로컬 부분이 부르는 것이다. AI는 부르지 않는다.
+   로컬 부분(플러그인 `heyhed-local`)이 설치되어 있으면 서버가 하나 더 있다(`codex -c features.secret_auth_storage=true mcp list`의 `heyhed-addon` 줄). 이 로그인이 없으면 새 항목 신호를 받지 못하고 HEYHED 대화목록도 대화를 읽지 못한다. 그 서버의 tool(`heyhed_addon_`으로 시작)은 로컬 부분이 부르는 것이다. AI는 부르지 않는다.
    - 이 서버의 로그인은 `heyhed`와 따로다. `heyhed_` tool이 보여도(기본 묶음 서버는 로그인되어 있어도) 연결을 시작할 때마다 위 목록의 `heyhed-addon` 줄을 따로 본다. 기본 묶음만 쓰던 사람이 로컬 부분을 새로 설치하면 이 서버만 로그인되어 있지 않다.
    - 로그인되어 있지 않으면 2단계로 가기 전에 `codex -c features.secret_auth_storage=true mcp login heyhed-addon`으로 같은 방법으로 로그인을 시작한다.
-   - 이미 연결을 마친 뒤에 이 서버에 로그인했으면, HEYHED 패널을 열거나 패널의 「새로고침」을 누르게 한다. 그때 알림을 받는 프로그램이 다시 뜬다.
+   - 이미 연결을 마친 뒤에 이 서버에 로그인했으면, HEYHED 대화목록을 열거나 대화목록의 「새로고침」을 누르게 한다. 그때 알림을 받는 프로그램이 다시 뜬다.
 2. 환경 로그인: environment id를 준비해(없으면 2번대로 만든다) `heyhed_connect`를 부른다. 사용자가 연결 · 로그인을 요청했을 때만 부른다. 결과의 `logged_out_other_environment`가 true이면, 다른 개인 AI 작업 환경(다른 앱이나 다른 컴퓨터)이 로그아웃됐다고 사용자에게 알린다. 그 환경에서 다시 쓰려면 거기서 HEYHED 연결을 다시 부탁해야 한다는 것도 함께 알린다(로그인은 한 번에 한 환경에서만 유지된다).
 3. 프로젝트 고르기: `heyhed_list_projects`를 부르고, 프로젝트를 `이름 #식별자`로 보여 주어 사용자가 고르게 한다. 프로젝트가 없으면 tool이 돌려준 `message`대로 안내한다. 사용자가 원하는 프로젝트가 목록에 없을 때도 같다. HEYHED 웹의 주소는 `heyhed_list_projects` 결과의 `web_url`이다(주소를 지어내지 않는다). 그 주소를 열어 구글 계정으로 로그인하면 「프로젝트」 화면이 나오고, 거기서 「새 프로젝트」로 만들거나 목록 위 「초대받은 프로젝트」에서 「초대 수락」을 누른다. 사용자가 끝났다고 하면 `heyhed_list_projects`를 다시 부른다. 고른 프로젝트의 `linked_folder`가 다른 작업 폴더이면(`is_this_folder`가 false) 이 폴더를 연결할 때 그 연결이 없어진다. 그 폴더를 4번대로 찾아 경로로 보여 주고, 바꿀지를 여기서 묻는다.
 4. 작업 폴더 연결: folder id를 준비해(없으면 2번대로 만든다) `heyhed_link_folder`를 부른다. `needs_confirmation`이 true이면 아직 연결되지 않은 것이다. 같은 연결을 두고 사용자에게 두 번 묻지 않는다.
@@ -95,7 +95,7 @@ tool 오류의 `message`를 따른다. 아래는 특히 지킨다.
 
 사용자가 「HEYHED 업데이트해 줘」 · 「새 판 있는지 확인해 줘」처럼 요청했을 때만 한다. 스스로 업데이트하지 않는다. 플러그인은 `heyhed@heyhed`(기본 묶음)와, 설치되어 있으면 `heyhed-local@heyhed`(로컬 부분) 두 개다.
 
-1. 실행 파일: macOS는 `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`다. 아래 `(codex)`는 이것이다. Codex 대화의 셸에는 `codex` 명령이 잡히지 않는 것이 보통이다.
+1. 실행 파일: macOS는 `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`다. 아래 `(codex)`는 이것이다. Codex 세션의 셸에는 `codex` 명령이 잡히지 않는 것이 보통이다.
    - macOS가 아니거나 그 파일이 없으면 `codex` 명령을 찾는다(Windows PowerShell: `Get-Command codex`).
    - 그래도 없으면 사용자에게 「업데이트 명령을 찾지 못했다」고 알리고 멈춘다. 경로를 지어내지 않는다.
 2. 지금 판: `(codex) plugin list`에서 위 두 플러그인 줄의 판을 읽어 둔다.

@@ -5496,7 +5496,7 @@ var APP = "codex";
 var PLUGIN_NAME = LOCAL_PLUGIN;
 var TICKET_TOOL = "heyhed_addon_signal_ticket";
 var UNREAD_TOOL = "heyhed_addon_unread_count";
-var VERSION = true ? "0.2.26" : "dev";
+var VERSION = true ? "0.2.27" : "dev";
 var arg = (name) => {
   const at = process.argv.indexOf(`--${name}`);
   return at > 0 ? process.argv[at + 1] ?? "" : "";

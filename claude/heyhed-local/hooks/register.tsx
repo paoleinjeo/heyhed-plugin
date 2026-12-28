@@ -68,7 +68,7 @@ const THREADS_TOOL = 'heyhed_addon_qa_threads'
 const MESSAGES_TOOL = 'heyhed_addon_qa_messages'
 const SEEN_TOOL = 'heyhed_addon_qa_thread_seen'
 const PANE = 'heyhed-qa'
-const PANE_TITLE = 'HEYHED 패널'
+const PANE_TITLE = 'HEYHED 대화목록'
 /** 개인 AI가 쓰레드를 열거나(질문) 메시지를 보낸 tool. 그 세션을 그 쓰레드의 「이전에 대화하던 세션」으로 남긴다. */
 const ASKED = /__heyhed_ask_question$/
 const POSTED = /__heyhed_post_message$/
@@ -729,7 +729,7 @@ export const register: Register = on => {
         <Box>
           <Text bold>HEYHED </Text>
           <Text>{downCountLine(n.unread, n.unreadAt ?? null, new Date().toISOString())} </Text>
-          <Button key="panel" label="HEYHED 패널 열기" onPress={() => void openPane($)} />
+          <Button key="panel" label="HEYHED 대화목록 열기" onPress={() => void openPane($)} />
         </Box>
       )
     }
@@ -737,7 +737,7 @@ export const register: Register = on => {
       <Box>
         <Text bold>HEYHED </Text>
         <Text>읽지 않은 알림 {countLabel(n.unread ?? 0)} </Text>
-        <Button key="panel" label="HEYHED 패널 열기" onPress={() => void openPane($)} />
+        <Button key="panel" label="HEYHED 대화목록 열기" onPress={() => void openPane($)} />
       </Box>
     )
   }).catch(() => undefined)
@@ -749,10 +749,10 @@ export const register: Register = on => {
     const n = await read($, notice)
     if (!n.linked) return next(e)
     const { Button, Text } = $.ui.resolve(e)
-    const note = n.down !== null ? downCountLine(n.unread, n.unreadAt ?? null, new Date().toISOString()) : n.unread ? `읽지 않은 알림 ${countLabel(n.unread)}` : '질의응답 쓰레드 · 알림'
+    const note = n.down !== null ? downCountLine(n.unread, n.unreadAt ?? null, new Date().toISOString()) : n.unread ? `읽지 않은 알림 ${countLabel(n.unread)}` : '질의응답 대화 · 알림'
     return (
       <Button key="heyhed-panel" onPress={() => void openPane($)}>
-        HEYHED 패널 열기 <Text dimColor>{note}</Text>
+        HEYHED 대화목록 열기 <Text dimColor>{note}</Text>
       </Button>
     )
   }).catch(() => undefined)
@@ -1172,8 +1172,8 @@ export const register: Register = on => {
   on('command.run', { command: 'heyhed-panel' }, async $ => {
     // 이미 열린 패널(앱을 다시 켜서 되살아난 패널, 숨겨진 패널)도 openPane이 닫았다가 다시 열어 보이게 한다.
     const placed = await openPane($)
-    return { text: placed ? 'HEYHED 패널을 열었습니다.' : 'HEYHED 패널을 이 화면에 그릴 수 없습니다.' }
-  }).catch(() => ({ text: 'HEYHED 패널을 열지 못했습니다.' }))
+    return { text: placed ? 'HEYHED 대화목록을 열었습니다.' : 'HEYHED 대화목록을 이 화면에 그릴 수 없습니다.' }
+  }).catch(() => ({ text: 'HEYHED 대화목록을 열지 못했습니다.' }))
 
   // 확인 도구가 hook마다 `.catch`를 보므로 하나씩 적는다(실패해도 숨긴 채로 둔다).
   on('tool.offer', { tool: 'mcp__plugin_heyhed-local_heyhed-addon__heyhed_addon_signal_ticket' }, () => ({
@@ -1227,7 +1227,7 @@ export const register: Register = on => {
     } catch {
       // 다시 묻지 못해도 다음 요청부터 숨는다.
     }
-    await $.command.register({ name: 'heyhed-panel', description: 'HEYHED 패널 열기 (질의응답 쓰레드 · 알림)' }).catch(() => undefined)
+    await $.command.register({ name: 'heyhed-panel', description: 'HEYHED 대화목록 열기 (질의응답 대화 · 알림)' }).catch(() => undefined)
     $.clock.every(1500, () => takePending($))
     void run($).catch(() => {})
     return started

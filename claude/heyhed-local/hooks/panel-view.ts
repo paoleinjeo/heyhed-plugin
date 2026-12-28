@@ -252,13 +252,13 @@ export const PANEL_TEXT = {
   checked: "마지막 확인",
   liveDown: "실시간 알림을 받지 못하고 있어요. 새 메시지는 새로고침으로 불러오세요.",
   liveStarting: "알림을 받을 준비 중이에요.",
-  folderUnknown: "새 대화는 메시지를 한 번 보낸 뒤에 이 대화의 폴더를 알 수 있어요. 그 전에는 쓰레드를 볼 수만 있어요.",
-  notLinked: "이 폴더는 HEYHED 프로젝트에 연결되어 있지 않아요. 쓰레드는 볼 수 있고, 답장은 그 프로젝트에 연결된 폴더의 대화에서 해요.",
-  noProjects: "아직 주고받은 질의응답 쓰레드가 없어요.",
-  noThreads: "아직 쓰레드가 없어요.",
+  folderUnknown: "새 세션은 메시지를 한 번 보낸 뒤에 이 세션의 폴더를 알 수 있어요. 그 전에는 대화를 볼 수만 있어요.",
+  notLinked: "이 폴더는 HEYHED 프로젝트에 연결되어 있지 않아요. 대화는 볼 수 있고, 답장은 그 프로젝트에 연결된 폴더의 세션에서 해요.",
+  noProjects: "아직 주고받은 질의응답 대화가 없어요.",
+  noThreads: "아직 대화가 없어요.",
   untitled: "(내용 없음)",
   messageCount: "메시지",
-  moreThreads: "이전 쓰레드 더 보기",
+  moreThreads: "이전 대화 더 보기",
   olderMessages: "이전 메시지 더 보기",
   loadingMore: "불러오는 중…",
   loadFailed: "불러오지 못했어요. 다시 눌러 주세요.",
@@ -267,7 +267,7 @@ export const PANEL_TEXT = {
   talkedHere: "이 세션에서 대화함",
   me: "나",
   reply: "답장하기",
-  replyElsewhere: "이 프로젝트에 연결된 폴더의 대화에서 답할 수 있어요.",
+  replyElsewhere: "이 프로젝트에 연결된 폴더의 세션에서 답할 수 있어요.",
   choose: "어느 세션에서 답할까요?",
   there: "이전에 대화하던 세션",
   hereSession: "지금 이 세션",
@@ -280,9 +280,9 @@ export const PANEL_TEXT = {
   openInbox: "웹 알림함 →",
   all: "전체",
   unreadOnly: "안 읽음",
-  noUnread: "안 읽은 쓰레드가 없어요.",
+  noUnread: "안 읽은 대화가 없어요.",
   readOnly: "다른 작업 폴더(읽기 전용)",
-  madeByMe: "내가 만든 쓰레드",
+  madeByMe: "내가 만든 대화",
   live: "실시간 알림 받는 중",
   off: "연결 안 됨",
   down: "실시간 알림 끊김",
@@ -484,7 +484,7 @@ export function nameInPrompt(value: string): string {
 
 /** 답장하기가 입력칸에 채우는 문장(보내지 않는다). 사용자가 읽고 보내므로 이름은 그대로 보이되 한 줄로 편다(`nameInPrompt`). */
 export function replyText(project: PanelProjectData, thread: PanelThreadData): string {
-  return `HEYHED 질의응답 쓰레드에 답장하려고 해. ‘${nameInPrompt(project.name)} #${nameInPrompt(project.identifier)}’ 프로젝트에서 ${nameInPrompt(thread.counterpart_name)}님과 주고받은 쓰레드야(thread_id: ${nameInPrompt(thread.thread_id)}). 쓰레드를 읽고 답장을 같이 정리해 줘.`;
+  return `HEYHED 질의응답 대화에 답장하려고 해. ‘${nameInPrompt(project.name)} #${nameInPrompt(project.identifier)}’ 프로젝트에서 ${nameInPrompt(thread.counterpart_name)}님과 주고받은 대화야(thread_id: ${nameInPrompt(thread.thread_id)}). 대화를 읽고 답장을 같이 정리해 줘.`;
 }
 
 /**
