@@ -1,7 +1,7 @@
 {
   "name": "heyhed-local",
-  "version": "0.2.27",
-  "description": "HEYHED 연결 프로그램의 로컬 부분. 작업 폴더에 연결된 프로젝트의 「새 항목 있음」 신호를 받는다. 기본 묶음 heyhed와 함께 쓴다.",
+  "version": "0.2.34",
+  "description": "HEYHED 연결 프로그램의 로컬 부분. 작업 폴더에 연결된 프로젝트의 「새 항목 있음」 신호를 받는다. 기본 묶음 heyhed와 함께 쓴다. / Local part of the HEYHED connector. Receives the new-item signal of the project linked to your work folder. Use it together with the base plugin heyhed.",
   "author": {
     "name": "HEYHED"
   },

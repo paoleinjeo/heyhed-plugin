@@ -3,13 +3,13 @@
 // - 입장권은 앱이 보관한 로그인으로 받는다(`$.mcp.call`, AI의 차례를 쓰지 않는다). 수신 프로그램이 알려 준 파일 한 개에 쓰고, 수신 프로그램이 읽고 지운다.
 // - 입장권을 기록하거나 화면에 보이지 않는다.
 // 알림 표시: HEYHED에 연결한 작업 폴더의 세션에서만 보인다.
-// - 도착 알림(토스트)과 입력칸 위 건수(띠). 알림의 내용은 보이지 않는다(웹 알림함에서 본다).
+// - 입력칸 위 한 줄: 읽지 않은 알림이 있으면 「새로운 알림이 있어요」와 「대화·알림 보기」. 수와 내용은 적지 않는다.
 // - 읽지 않은 알림 수: 신호가 오거나 구독이 서면, 폴더를 맡은 세션의 확장이 서버에 물어 `~/.heyhed/claude-code/heyhed-local/notice/unread.json`에 쓴다.
-//   패널을 열거나 새로고침해 받은 수도 같은 파일에 쓴다. 그래서 실시간 알림이 끊겨도 새로고침하면 띠의 수가 맞는다(그때의 시각을 함께 보인다).
+//   패널을 열거나 새로고침해 받은 수도 같은 파일에 쓴다. 그래서 실시간 알림이 끊겨도 새로고침하면 수가 맞는다.
 //   같은 폴더의 다른 세션도 이 파일과 수신 상태 파일(`notice/<folder id>.json`)을 2초마다 읽어 같게 보인다.
-// - 실시간으로 받지 못하는 동안 띠는 한 줄로 「실시간 알림 끊김」을 밝히고, 마지막으로 받은 수가 있으면 그 시각과 함께 보인다.
+// - 실시간으로 받지 못하는 동안에는 그 한 줄이 「실시간 알림이 끊겼어요」가 된다.
 //   끊긴 까닭(실시간 알림 서버 · HEYHED 서버 · 로그아웃 등)은 패널의 안내에 보인다. 로그아웃처럼 기다려도 풀리지 않는 까닭이면 수는 보이지 않는다.
-// 질의응답 패널(`/heyhed-panel`, 띠의 「패널 열기」, 대화를 오른쪽 클릭한 메뉴의 「HEYHED 패널 열기」): 참여한 모든 프로젝트의 쓰레드를 프로젝트마다 묶어 보인다.
+// 질의응답 패널(`/heyhed-panel`, 입력칸 위의 「대화·알림 보기」, 대화를 오른쪽 클릭한 메뉴의 「HEYHED 대화·알림 열기」): 참여한 모든 프로젝트의 쓰레드를 프로젝트마다 묶어 보인다.
 // - 「무엇을 보일지」는 두 앱이 같이 쓰는 `./panel-view`가 정하고, 여기서는 그리기와 서버 묻기만 한다.
 // - 내용은 열 때 · 새로고침을 누를 때 · 패널이 열린 동안 알림 수가 바뀔 때 서버에 묻는다. 세션 메모리에만 두고 파일에 쓰지 않는다.
 // - 쓰레드가 많을 수 있어 나눠 읽는다: 프로젝트마다 첫 쪽, 「이전 쓰레드 더 보기」로 다음 쪽, 쓰레드를 펼칠 때 메시지 새 쪽,
@@ -20,55 +20,53 @@
 //   그 세션이 보관됐거나 지워졌으면(Claude 앱이 세션마다 두는 파일로 본다. 공식 API가 아니다) 지금 이 세션을 권한다.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
-import type { Notice, QaAsk, QaFilter, QaLoads, QaMessages, QaPanel, QaView } from '../types'
+import type { InboxDetailState, InboxPanel, Lang, PaneTab, Notice, QaAsk, QaFilter, QaLoads, QaMessages, QaPanel, QaView } from '../types'
 import {
   addMessagePage,
   addThreadPage,
   bodyParts,
-  buildPanel,
+  addInboxPage, buildInbox, keepInboxPages, isOtherViewer, buildPanel, markInboxRead, tabLabel,
+  bandText, deviceLocale, inboxText, isDownReason, isNoneOnly, isPanelProblem, isTopicLabel, panelText, pickLocale, problemText, toPanelLocale,
   countLabel,
   downCountLine,
   findThread,
   markThreadSeen,
+  nameInPrompt,
   panelProblemKey,
-  PANEL_TEXT,
-  projectOpen,
+  isLoginCode,
+  projectOpen, visibleUnreadThreads,
   refreshView,
-  replyText,
   threadsToRead,
-  webInboxUrl,
+  type DownReason,
   type PanelAction,
   type PanelCard,
+  type PanelLocale,
   type PanelLoad,
   type PanelMessagePageData,
   type PanelMore,
   type PanelThreadPageData,
+  noticeProjectId,
 } from './panel-view'
 import { LOGO_SVG } from './logo'
-import { WEB_FALLBACK } from './server-config'
+import { BRAND_SVG } from './brand'
 
+import type { InboxCard, InboxModel, InboxTone, InboxDetailData, InboxItemData, InboxViewData } from './panel-view.ts'
 const SERVER = 'heyhed-addon'
 const TICKET_TOOL = 'heyhed_addon_signal_ticket'
 const UNREAD_TOOL = 'heyhed_addon_unread_count'
-/** 웹 알림함: 웹 화면 오른쪽 위 종 아이콘. */
-/** 수신 프로그램(`dist/receiver.mjs`)과 같은 문장. */
-const REASON_TEXT: Record<string, string> = {
-  'logged-out': '이 앱은 HEYHED에서 로그아웃되어 있습니다. 다른 개인 AI 작업 환경에서 로그인하면 이쪽은 로그아웃됩니다. 다시 쓰려면 AI에게 HEYHED 연결을 부탁하세요.',
-  'app-signed-out': '이 앱이 HEYHED 서버에 로그인되어 있지 않습니다. AI에게 HEYHED 연결을 부탁하세요.',
-  'not-linked-here': '이 작업 폴더의 HEYHED 연결이 이 앱에 없습니다. 다른 앱에서 연결했거나 연결이 풀렸습니다. 이 앱에서 쓰려면 AI에게 작업 폴더 연결을 부탁하세요.',
-  'not-member': '이 작업 폴더에 연결된 프로젝트의 멤버가 아닙니다.',
-  'server-unreachable': 'HEYHED 서버와 통신할 수 없습니다. 통신이 되면 다시 받습니다.',
-  'realtime-unreachable': '실시간 알림 서버에 연결하지 못하고 있습니다. 연결되면 다시 받습니다.',
-  'receiver-stopped': '알림을 받는 프로그램이 돌고 있지 않습니다. 앱을 다시 켜 보세요.',
-  'node-missing': '이 컴퓨터에 Node.js 22 이상이 없어 알림을 받는 프로그램을 띄우지 못했습니다.',
-}
-const ARRIVED = 'HEYHED: 확인할 알림이 있습니다. HEYHED 패널에서 확인하세요.'
+/** 화면 글에 넣는 이 플러그인의 이름. */
+const BRAND = 'HEYHED'
 const PANEL_TOOL = 'heyhed_addon_qa_panel'
 const THREADS_TOOL = 'heyhed_addon_qa_threads'
 const MESSAGES_TOOL = 'heyhed_addon_qa_messages'
 const SEEN_TOOL = 'heyhed_addon_qa_thread_seen'
+const NOTICES_TOOL = 'heyhed_addon_notices'
+const NOTICES_MORE_TOOL = 'heyhed_addon_notices_more'
+const NOTICE_OPEN_TOOL = 'heyhed_addon_notice_open'
+const NOTICES_READ_TOOL = 'heyhed_addon_notices_read'
 const PANE = 'heyhed-qa'
-const PANE_TITLE = 'HEYHED 대화목록'
+/** 서버가 만들어 주는 글이 있는 tool. 계정에 고른 언어가 없을 때 쓸 기기의 언어를 함께 보낸다. */
+const LOCALE_TOOLS: readonly string[] = [PANEL_TOOL, THREADS_TOOL, MESSAGES_TOOL, NOTICES_TOOL, NOTICES_MORE_TOOL, NOTICE_OPEN_TOOL]
 /** 개인 AI가 쓰레드를 열거나(질문) 메시지를 보낸 tool. 그 세션을 그 쓰레드의 「이전에 대화하던 세션」으로 남긴다. */
 const ASKED = /__heyhed_ask_question$/
 const POSTED = /__heyhed_post_message$/
@@ -76,16 +74,14 @@ const POSTED = /__heyhed_post_message$/
 const MOVE_WAIT_MS = 8000
 /** 이보다 오래된 「입력칸 채우기」 부탁은 버린다(앱을 오래 꺼 두었다가 켠 경우). */
 const PENDING_MAX_MS = 120000
-/** 서버의 거절 코드 → 패널에 보일 글(로그인되어 있지 않으면 안내와 다시 연결하는 법만). */
-const PANEL_PROBLEM: Record<string, string> = {
-  'no-environment': '이 앱은 아직 HEYHED에 연결되어 있지 않아요. AI에게 「HEYHED 연결해 줘」라고 부탁하세요.',
-  environment_logged_out: '이 앱은 HEYHED에서 로그아웃되어 있어요. 다른 개인 AI 작업 환경에서 로그인하면 이쪽은 로그아웃돼요. 다시 쓰려면 AI에게 「HEYHED 연결해 줘」라고 부탁하세요.',
-  // 로그인 전이거나, 앱을 켤 때 서버에 닿지 못해 연결이 끊긴 채인 경우(앱은 저절로 다시 붙지 않는다). 둘은 여기서 가려지지 않는다.
-  'not-connected': '이 앱이 HEYHED 서버와 연결되어 있지 않아요. 로그인 전이면 AI에게 「HEYHED 연결해 줘」라고 부탁하고, 로그인했는데도 이렇게 나오면 /mcp에서 「서버 다시 로드」를 누르세요.',
-  unreachable: 'HEYHED 서버와 통신하지 못했어요. 잠시 뒤 새로고침해 주세요.',
-}
+/** 알림 탭의 목록을 읽지 못했다(통신). 문장은 그릴 때 그 언어로 만든다. */
+const INBOX_FAILED = 'inbox-failed'
+/** 한 쪽을 읽지 못했다는 표시. 문장은 그릴 때 그 언어로 만든다. */
+const LOAD_FAILED = 'failed'
 
 const notice = atom({ plugin: 'heyhed-local', key: 'notice' } as const, { linked: false, down: null, unread: null, unreadAt: null } as Notice)
+/** 띠가 든 끊긴 까닭. 이전 판이 세션에 남긴 값(문장)은 아는 까닭이 아니므로 「서버와 통신할 수 없다」로 본다(2초 안에 새 값으로 바뀐다). */
+const downOf = (n: Notice): DownReason | null => (n.down === null ? null : isDownReason(n.down) ? n.down : 'server-unreachable')
 /** 기다려도 저절로 풀리지 않는 까닭(수신 프로그램과 같은 기준). 이때는 지난 수를 보이지 않는다(로그아웃한 환경에는 표시하지 않는다). */
 const FINAL_REASONS = ['logged-out', 'app-signed-out', 'not-linked-here', 'not-member']
 const qa = atom({ plugin: 'heyhed-local', key: 'qa' } as const, { status: 'idle', view: null, problem: null, checkedAt: null } as QaPanel)
@@ -97,6 +93,19 @@ const qaLoads = atom({ plugin: 'heyhed-local', key: 'qaLoads' } as const, { thre
 const qaFilter = atom({ plugin: 'heyhed-local', key: 'qaFilter' } as const, 'all' as QaFilter)
 /** 프로젝트 줄을 눌러 기본과 다르게 접거나 펼친 프로젝트. */
 const qaProjectToggles = atom({ plugin: 'heyhed-local', key: 'qaProjectToggles' } as const, [] as string[])
+const paneTab = atom({ plugin: 'heyhed-local', key: 'paneTab' } as const, 'qa' as PaneTab)
+const inbox = atom({ plugin: 'heyhed-local', key: 'inbox' } as const, { loading: false, view: null, problem: null } as InboxPanel)
+const inboxOpen = atom({ plugin: 'heyhed-local', key: 'inboxOpen' } as const, [] as string[])
+const inboxDetails = atom({ plugin: 'heyhed-local', key: 'inboxDetails' } as const, {} as Record<string, InboxDetailState>)
+/** 알림 탭의 프로젝트 펼침. 안 읽은 알림이 있던 프로젝트는 다 읽어도 펼친 채로 둔다. */
+const inboxSections = atom({ plugin: 'heyhed-local', key: 'inboxSections' } as const, {} as Record<string, boolean>)
+/** 알림 탭의 「전체」 · 「안 읽음」. 대화 탭과 따로 둔다. */
+const inboxFilter = atom({ plugin: 'heyhed-local', key: 'inboxFilter' } as const, 'all' as QaFilter)
+/** 알림 탭을 열거나 새로고침한 때의 안 읽은 알림 id. 저절로 다시 불러온 새 알림은 「모두 읽음」에 넣지 않는다. */
+const inboxMarkable = atom({ plugin: 'heyhed-local', key: 'inboxMarkable' } as const, null as string[] | null)
+const inboxLoads = atom({ plugin: 'heyhed-local', key: 'inboxLoads' } as const, {} as Record<string, PanelLoad>)
+/** 화면 글의 언어를 정하는 두 값: 사용자가 계정에 고른 언어(서버가 알려 준다)와 이 컴퓨터의 언어. */
+const lang = atom({ plugin: 'heyhed-local', key: 'lang' } as const, { account: null, device: null } as Lang)
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** PATH에 없을 때 찾아볼 곳(데스크톱 앱이 셸의 PATH를 받지 못한 경우). */
 const NODE_PLACES = ['node', '/opt/homebrew/bin/node', '/usr/local/bin/node', 'C:\\Program Files\\nodejs\\node.exe']
@@ -179,7 +188,9 @@ async function unreadCount($: EngineInterface, environment_id: string): Promise<
     const result = await $.mcp.call(link.server, UNREAD_TOOL, { environment_id })
     if (result.isError) return null
     const text = result.content.map(block => ('text' in block && typeof block.text === 'string' ? block.text : '')).join('')
-    const count = (JSON.parse(text) as { unread_count?: unknown }).unread_count
+    const answer = JSON.parse(text) as { unread_count?: unknown }
+    await noteAccountLocale($, answer)
+    const count = answer.unread_count
     return typeof count === 'number' && Number.isInteger(count) && count >= 0 ? count : null
   } catch {
     return null
@@ -201,7 +212,7 @@ async function onNews($: EngineInterface, home: string, why: 'signal' | 'subscri
   await look($, home)
 }
 
-/** 2초마다: 이 세션의 폴더가 연결되어 있는지, 수신 상태, 읽지 않은 수를 파일에서 읽는다. 수가 늘면 도착 알림을 띄운다. */
+/** 2초마다: 이 세션의 폴더가 연결되어 있는지, 수신 상태, 읽지 않은 수를 파일에서 읽는다. */
 let folderId: string | null = null
 let lookups = 0
 let seen: number | null = null
@@ -225,7 +236,7 @@ async function look($: EngineInterface, home: string): Promise<void> {
   if (fresh && receiving && receiving.folder !== folderId) restartReceiver()
   // 막 띄운 동안(30초)은 아직 상태를 쓰기 전이라 꺼짐을 보이지 않는다.
   const starting = Date.now() - runStartedAt < 30_000
-  let down: string | null = starting ? null : (REASON_TEXT['receiver-stopped'] ?? null)
+  let down: DownReason | null = starting ? null : 'receiver-stopped'
   let final = false
   try {
     const state = JSON.parse(await $.fs.read(`${home}/.heyhed/claude-code/heyhed-local/notice/${folderId}.json`)) as { live?: unknown; reason?: unknown; pid?: unknown; at?: unknown }
@@ -237,7 +248,7 @@ async function look($: EngineInterface, home: string): Promise<void> {
     const finalReason = FINAL_REASONS.includes(String(state.reason))
     const before = typeof state.at !== 'string' || Date.parse(state.at) < runStartedAt
     if (!ended || (finalReason && !before)) {
-      down = state.live === true ? null : (REASON_TEXT[String(state.reason)] ?? REASON_TEXT['server-unreachable'] ?? null)
+      down = state.live === true ? null : isDownReason(state.reason) ? state.reason : 'server-unreachable'
       final = down !== null && finalReason
     }
   } catch {
@@ -253,7 +264,6 @@ async function look($: EngineInterface, home: string): Promise<void> {
     // 아직 물은 적이 없다.
   }
   if (down === null && unread !== null) {
-    if (seen !== null && unread > seen) $.ui.toast(ARRIVED, { timeoutMs: 8000 })
     // 패널이 열린 동안 알림 수가 바뀌면(새 메시지 · 다른 곳에서 읽음) 패널을 다시 묻는다.
     if (seen !== null && unread !== seen && (await paneIsOpen($))) void loadPanel($)
     seen = unread
@@ -265,6 +275,71 @@ async function look($: EngineInterface, home: string): Promise<void> {
   await update($, notice, () => ({ linked: true, down, unread, unreadAt }))
 }
 
+
+// ── 화면 글의 언어 ──
+// 사용자가 계정에 언어를 골랐으면 그 언어, 고르지 않았으면 이 컴퓨터의 언어를 쓴다(웹 화면이 브라우저의 언어를 쓰는 것과 같다).
+// 계정의 언어는 서버의 응답(`viewer_locale`)으로만 안다. 그래서 마지막으로 받은 값을 남겨 두고, 서버에 묻기 전의 화면(띠 · 메뉴)에 쓴다.
+
+const ACCOUNT_LOCALE_KEY = 'account-locale'
+/** 마지막으로 정한 언어. `$`를 받지 못하는 자리(실패했을 때의 답)에서 쓴다. */
+let lastLocale: PanelLocale = 'ko'
+
+/** 이 컴퓨터의 언어(`ko-KR` 같은 값). 읽지 못하면 null이고, 그때 화면은 한국어다. */
+async function readDeviceLanguage($: EngineInterface): Promise<string | null> {
+  try {
+    const { platform } = await $.session.info()
+    // 앱이 받은 환경 변수에는 언어가 없을 수 있다(데스크톱 앱). 운영체제에 직접 묻는다.
+    const argv =
+      platform === 'macos'
+        ? ['/usr/bin/defaults', 'read', '-g', 'AppleLanguages']
+        : platform === 'windows'
+          ? ['powershell', '-NoProfile', '-NonInteractive', '-Command', '(Get-UICulture).Name']
+          : null
+    if (argv) {
+      const { exitCode, stdout } = await $.process.run(argv, { timeoutMs: 5000, ...ownFolder($) })
+      const first = exitCode === 0 ? /[A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*/.exec(stdout)?.[0] : undefined
+      if (first) return first
+    }
+  } catch {
+    // 아래의 환경 변수로 본다.
+  }
+  // 엔진이 읽는 변수를 알 수 있게 이름을 하나씩 그대로 적는다.
+  const fromEnv = [await $.env.get('LC_ALL'), await $.env.get('LC_MESSAGES'), await $.env.get('LANG')]
+  return fromEnv.find(value => deviceLocale(value) !== null) ?? null
+}
+
+/** 이 세션에서 서버가 계정의 언어를 알려 준 적이 있는가. 있으면 남겨 둔 값보다 그 답이 맞다. */
+let accountTold = false
+
+/**
+ * 세션을 열 때 · 사람이 새로고침할 때: 남겨 둔 계정의 언어와 이 컴퓨터의 언어를 읽는다.
+ * 남겨 둔 계정의 언어는 서버의 답을 받기 전에만 쓴다. 이 컴퓨터의 언어를 읽지 못하면 가지고 있던 값을 그대로 둔다.
+ */
+async function loadLang($: EngineInterface): Promise<void> {
+  const stored = accountTold ? null : toPanelLocale(await $.store.get(ACCOUNT_LOCALE_KEY))
+  const device = await readDeviceLanguage($)
+  await update($, lang, cur => ({ account: accountTold ? cur.account : stored, device: device ?? cur.device }))
+}
+
+/** 서버의 응답에 계정의 언어가 있으면 남긴다. 고른 적이 없다는 답(null)도 남긴다. */
+async function noteAccountLocale($: EngineInterface, answer: unknown): Promise<void> {
+  if (!answer || typeof answer !== 'object' || !('viewer_locale' in answer)) return
+  const account = toPanelLocale((answer as { viewer_locale?: unknown }).viewer_locale)
+  const first = !accountTold
+  accountTold = true
+  // 같은 답이 이어지는 동안에는 다시 쓰지 않는다. 이 세션의 첫 답은 남겨 둔 값과 다를 수 있어 늘 맞춘다.
+  if (!first && (await read($, lang)).account === account) return
+  await update($, lang, cur => ({ ...cur, account }))
+  if (account) await $.store.set(ACCOUNT_LOCALE_KEY, account)
+  else await $.store.delete(ACCOUNT_LOCALE_KEY)
+}
+
+/** 지금 화면 글의 언어. */
+async function localeNow($: EngineInterface): Promise<PanelLocale> {
+  const now = await read($, lang)
+  lastLocale = pickLocale(now.account, now.device)
+  return lastLocale
+}
 
 // ── 질의응답 패널 ──
 
@@ -287,7 +362,8 @@ const ADDON_WAIT_MS = 20000
 /** add-on용 입구의 tool을 부른다. 못 부르면 `{ code }`(서버의 거절 코드나 `not-connected` · `unreachable`). */
 async function callAddon($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<{ value: unknown } | { code: string }> {
   const late = $.clock.sleep(ADDON_WAIT_MS).then(() => ({ code: 'unreachable' }))
-  return Promise.race([askAddon($, tool, args), late])
+  const device = LOCALE_TOOLS.includes(tool) ? deviceLocale((await read($, lang)).device) : null
+  return Promise.race([askAddon($, tool, device ? { ...args, locale: device } : args), late])
 }
 
 async function askAddon($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<{ value: unknown } | { code: string }> {
@@ -306,6 +382,7 @@ async function askAddon($: EngineInterface, tool: string, args: Record<string, u
       const code = (body as { error?: unknown } | null)?.error
       return { code: typeof code === 'string' ? code : 'unreachable' }
     }
+    await noteAccountLocale($, body)
     return { value: body }
   } catch {
     return { code: 'unreachable' }
@@ -320,6 +397,15 @@ async function paneIsOpen($: EngineInterface): Promise<boolean> {
   }
 }
 
+/** 패널이 지금 앞에 보이는지. 열려 있어도 다른 탭 뒤면 아니다. */
+async function paneIsShown($: EngineInterface): Promise<boolean> {
+  try {
+    return (await $.ui.panes()).some(pane => pane.id === PANE && pane.isShown)
+  } catch {
+    return false
+  }
+}
+
 /** 이 앱의 environment id. 없으면 null(아직 연결하지 않음). */
 async function environmentId($: EngineInterface): Promise<string | null> {
   const home = await homeDir($)
@@ -328,31 +414,36 @@ async function environmentId($: EngineInterface): Promise<string | null> {
 
 /** 패널에 보일 것을 서버에 묻는다. 작업 폴더는 물을 때마다 다시 찾는다(세션을 연 뒤 폴더를 연결했을 수 있다). */
 let loading = false
-async function loadPanel($: EngineInterface): Promise<void> {
+async function loadPanel($: EngineInterface, asked = false): Promise<void> {
   if (loading) return
   loading = true
   try {
+    if ((await read($, paneTab)) === 'notice') void loadInbox($, asked)
     await update($, qa, cur => ({ ...cur, status: 'loading' as const }))
     const home = await homeDir($)
     const environment_id = home ? await readEnvironmentId($, home) : null
     if (!home || !environment_id) {
-      await update($, qa, () => ({ status: 'problem' as const, view: null, problem: PANEL_PROBLEM['no-environment'] ?? null, checkedAt: null }))
+      await update($, qa, () => ({ status: 'problem' as const, view: null, problem: 'no-environment', checkedAt: null }))
       await update($, qaMessages, () => ({}))
+      await dropInbox($, 'no-environment')
       return
     }
     const folder_id = await findFolderId($, await $.session.root(), home)
     const answer = await callAddon($, PANEL_TOOL, folder_id ? { environment_id, folder_id } : { environment_id })
     if ('code' in answer) {
-      const problem = PANEL_PROBLEM[panelProblemKey(answer.code)] ?? PANEL_PROBLEM.unreachable ?? null
+      const problem = panelProblemKey(answer.code)
       // 통신만 안 된 것이면 지난 내용은 그대로 보인다. 로그아웃이면 내용을 지운다.
       const keep = answer.code === 'unreachable'
       await update($, qa, cur => ({ status: 'problem' as const, view: keep ? cur.view : null, problem, checkedAt: keep ? cur.checkedAt : null }))
-      if (!keep) await update($, qaMessages, () => ({}))
+      if (!keep) {
+        await update($, qaMessages, () => ({}))
+        if (isLoginCode(problem)) await dropInbox($, problem)
+      }
       return
     }
     const fresh = answer.value as QaView
     // 받은 읽지 않은 알림 수(사람 전체의 수, 띠와 같은 값)를 띠에도 쓴다. 실시간 알림이 끊긴 동안에는 이것이 띠의 수를 맞추는 길이다.
-    // `seen`도 맞춰 두어, 이 수로 도착 알림이 뜨거나 패널을 다시 묻지 않게 한다(패널이 이미 이 수를 보인다).
+    // `seen`도 맞춰 두어, 이 수 때문에 패널을 다시 묻지 않게 한다(패널이 이미 이 수를 보인다).
     if (typeof fresh.unread_count === 'number' && Number.isInteger(fresh.unread_count) && fresh.unread_count >= 0) {
       seen = fresh.unread_count
       await $.fs.write(`${home}/.heyhed/claude-code/heyhed-local/notice/unread.json`, JSON.stringify({ unread: fresh.unread_count, at: new Date().toISOString(), why: 'panel' }))
@@ -360,11 +451,9 @@ async function loadPanel($: EngineInterface): Promise<void> {
     }
     // 「더 보기」로 읽어 둔 쓰레드는 남긴다.
     await update($, qa, cur => ({ status: 'ready' as const, view: refreshView(cur.view, fresh), problem: null, checkedAt: new Date().toISOString() }))
-    const { view } = await read($, qa)
-    // 펼쳐 둔 쓰레드에 새 메시지가 왔으면 사람이 이미 보고 있으므로 읽음으로 바꾸고, 메시지 새 쪽을 다시 읽는다.
+    // 화면에 보이는 펼쳐 둔 쓰레드에 새 메시지가 왔으면 읽음으로 바꾸고, 메시지 새 쪽을 다시 읽는다.
     // 읽음 바꾸기는 기다리지 않는다: 그 답을 기다리는 동안 다시 불러오기가 막히지 않게.
-    const open = await read($, qaOpen)
-    for (const project of view?.projects ?? []) for (const thread of project.threads) if (thread.unread_count > 0 && open.includes(thread.thread_id)) void markSeen($, thread.thread_id)
+    void seeVisibleThreads($)
     void readOpenThreads($)
   } finally {
     loading = false
@@ -396,7 +485,7 @@ async function loadMessages($: EngineInterface, threadId: string, kind: 'newest'
   await setLoad($, 'messages', threadId, { loading: true, problem: null })
   const answer = await callAddon($, MESSAGES_TOOL, before ? { environment_id, thread_id: threadId, before } : { environment_id, thread_id: threadId })
   if ('code' in answer) {
-    await setLoad($, 'messages', threadId, { loading: false, problem: PANEL_TEXT.loadFailed })
+    await setLoad($, 'messages', threadId, { loading: false, problem: LOAD_FAILED })
     return
   }
   const page = answer.value as PanelMessagePageData
@@ -414,7 +503,7 @@ async function moreThreads($: EngineInterface, projectId: string): Promise<void>
   await setLoad($, 'threads', projectId, { loading: true, problem: null })
   const answer = await callAddon($, THREADS_TOOL, { environment_id, project_id: projectId, cursor })
   if ('code' in answer) {
-    await setLoad($, 'threads', projectId, { loading: false, problem: PANEL_TEXT.loadFailed })
+    await setLoad($, 'threads', projectId, { loading: false, problem: LOAD_FAILED })
     return
   }
   const page = answer.value as PanelThreadPageData
@@ -426,6 +515,7 @@ async function moreThreads($: EngineInterface, projectId: string): Promise<void>
 /** 프로젝트 줄을 누르면 그 프로젝트의 쓰레드를 접고 펼친다. */
 async function toggleProject($: EngineInterface, projectId: string): Promise<void> {
   await update($, qaProjectToggles, list => (list.includes(projectId) ? list.filter(x => x !== projectId) : [...list, projectId]))
+  void seeVisibleThreads($)
 }
 
 async function toggleThread($: EngineInterface, threadId: string): Promise<void> {
@@ -438,6 +528,25 @@ async function toggleThread($: EngineInterface, threadId: string): Promise<void>
   void readOpenThreads($)
   const found = findThread((await read($, qa)).view, threadId)
   if (found && found.thread.unread_count > 0) await markSeen($, threadId)
+}
+
+/** 읽음을 한 번 부탁한 대화와 그때의 안 읽은 수. 실패해도 새 메시지가 오기 전에는 2초마다 다시 부르지 않는다. */
+const seeing = new Map<string, number>()
+/** 화면에 보이는 펼쳐 둔 대화의 새 메시지를 읽음으로 바꾼다. 패널이 다른 탭 뒤에 있거나 「알림」 탭이면 그대로 둔다. */
+async function seeVisibleThreads($: EngineInterface): Promise<void> {
+  const candidates = visibleUnreadThreads({
+    shown: true,
+    tab: await read($, paneTab),
+    view: (await read($, qa)).view,
+    open: await read($, qaOpen),
+    projectToggles: await read($, qaProjectToggles),
+  }).filter(t => seeing.get(t.thread_id) !== t.unread_count)
+  if (candidates.length === 0 || !(await paneIsShown($))) return
+  for (const thread of candidates) {
+    seeing.set(thread.thread_id, thread.unread_count)
+    await markSeen($, thread.thread_id)
+    if (findThread((await read($, qa)).view, thread.thread_id)?.thread.unread_count === 0) seeing.delete(thread.thread_id)
+  }
 }
 
 /** 그 쓰레드의 알림을 읽음으로 바꾸고, 패널의 점과 띠의 수도 바로 맞춘다. */
@@ -454,6 +563,180 @@ async function markSeen($: EngineInterface, threadId: string): Promise<void> {
     seen = left.unread_count
     await $.fs.write(`${home}/.heyhed/claude-code/heyhed-local/notice/unread.json`, JSON.stringify({ unread: left.unread_count, at: new Date().toISOString(), why: 'thread-seen' }))
   }
+}
+
+/** 알림 탭에 보일 것을 서버에 묻는다. 작업 폴더 연결과 상관없이 내 알림 전부다. */
+/** `asked`는 사람이 탭을 열거나 새로고침한 것. 신호로 다시 불러올 때는 false다. */
+/** 로그아웃 · 다른 계정: 앞사람의 알림과 펼친 내용을 남기지 않는다. */
+/** 비운 횟수와 마지막으로 시작한 목록 읽기. 그 전에 보낸 요청의 답이 늦게 오면 버린다(앞 계정의 알림이 다시 보이지 않게). */
+let inboxEpoch = 0
+let inboxLoad = 0
+/** 사람이 열거나 새로고침한 읽기의 답을 아직 못 받았다. 뒤에 시작한 조용한 읽기가 이어받는다. */
+let inboxAsked = false
+
+/** 로그인 · 연결이 없어 실패했으면 목록을 비우고 패널을 다시 묻는다. 그랬으면 true. */
+async function lostLogin($: EngineInterface, code: string): Promise<boolean> {
+  if (!isLoginCode(code)) return false
+  await dropInbox($, panelProblemKey(code))
+  void loadPanel($)
+  return true
+}
+
+async function dropInbox($: EngineInterface, problem: string | null): Promise<void> {
+  inboxEpoch += 1
+  inboxAsked = false
+  await update($, inbox, () => ({ loading: false, view: null, problem }))
+  await update($, inboxDetails, () => ({}))
+  await update($, inboxOpen, () => [])
+  await update($, inboxLoads, () => ({}))
+  await update($, inboxSections, () => ({}))
+  await update($, inboxMarkable, () => null)
+}
+
+async function loadInbox($: EngineInterface, asked = false): Promise<void> {
+  const load = ++inboxLoad
+  const epoch = inboxEpoch
+  if (asked) inboxAsked = true
+  const environment_id = await environmentId($)
+  if (!environment_id) {
+    await dropInbox($, 'no-environment')
+    return
+  }
+  await update($, inbox, cur => (asked ? { ...cur, loading: true, stale: true, problem: null } : { ...cur, loading: true }))
+  const answer = await callAddon($, NOTICES_TOOL, { environment_id })
+  // 그 사이 비웠거나 더 새 읽기가 시작됐으면 이 답은 쓰지 않는다.
+  if (load !== inboxLoad || epoch !== inboxEpoch) return
+  if ('code' in answer) {
+    const key = panelProblemKey(answer.code)
+    const problem = isLoginCode(key) ? key : INBOX_FAILED
+    // 통신만 안 된 것이면 지난 내용은 그대로 보인다. 로그아웃이면 내용을 지운다.
+    if (answer.code === 'unreachable') await update($, inbox, cur => ({ ...cur, loading: false, problem }))
+    else await dropInbox($, problem)
+    return
+  }
+  const view = answer.value as InboxViewData
+  const before = (await read($, inbox)).view
+  if (before && isOtherViewer(before, view)) await dropInbox($, null)
+  await update($, inbox, cur => ({ loading: false, view: keepInboxPages(cur.view, view), problem: null }))
+  const unreadNow = [view.removals, view.invitations, ...view.projects].flatMap(g => g?.unread_ids ?? [])
+  const fresh = inboxAsked
+  inboxAsked = false
+  await update($, inboxMarkable, cur => (fresh || cur === null ? unreadNow : cur))
+  await update($, inboxSections, cur => ({ ...Object.fromEntries(view.projects.filter(p => p.unread_ids.length > 0).map(p => [p.project_id, true])), ...cur }))
+}
+
+async function showTab($: EngineInterface, tab: PaneTab): Promise<void> {
+  await update($, paneTab, () => tab)
+  if (tab === 'notice') await loadInbox($, true)
+  else await seeVisibleThreads($)
+}
+
+/** 읽음으로 바꾼 뒤 남은 수를 패널과 입력칸 위 알림에도 맞춘다. */
+async function noticesRead($: EngineInterface, ids: readonly string[], left: unknown): Promise<void> {
+  await update($, inbox, cur => (cur.view ? { ...cur, view: markInboxRead(cur.view, ids) } : cur))
+  const home = await homeDir($)
+  if (!home || typeof left !== 'number') return
+  await update($, qa, cur => {
+    if (!cur.view) return cur
+    const gone = Math.max(0, cur.view.unread_count - left)
+    return { ...cur, view: { ...cur.view, unread_count: left, other_unread_count: Math.max(0, cur.view.other_unread_count - gone) } }
+  })
+  seen = left
+  await $.fs.write(`${home}/.heyhed/claude-code/heyhed-local/notice/unread.json`, JSON.stringify({ unread: left, at: new Date().toISOString(), why: 'notice-read' }))
+  void look($, home)
+}
+
+/** 알림을 펼치거나 접는다. 펼치면 그 알림만 읽음이 되고 카드 내용을 받는다. */
+async function toggleNotice($: EngineInterface, noticeId: string): Promise<void> {
+  if ((await read($, inboxOpen)).includes(noticeId)) {
+    await update($, inboxOpen, list => list.filter(id => id !== noticeId))
+    return
+  }
+  await update($, inboxOpen, list => [...list, noticeId])
+  const environment_id = await environmentId($)
+  if (!environment_id) return
+  await update($, inboxDetails, cur => ({ ...cur, [noticeId]: 'loading' as const }))
+  const epoch = inboxEpoch
+  const answer = await callAddon($, NOTICE_OPEN_TOOL, await openArgs($, environment_id, noticeId))
+  if (epoch !== inboxEpoch) return
+  if ('code' in answer) {
+    if (await lostLogin($, answer.code)) return
+    await update($, inboxDetails, cur => ({ ...cur, [noticeId]: 'failed' as const }))
+    return
+  }
+  const got = answer.value as InboxDetailData & { unread_count?: unknown }
+  await update($, inboxDetails, cur => ({ ...cur, [noticeId]: { type: got.type, url: got.url, card: got.card, message: got.message } }))
+  await noticesRead($, [noticeId], got.unread_count)
+}
+
+/** 알림 열기에 보낼 값. 프로젝트를 알면 함께 보낸다. */
+async function openArgs($: EngineInterface, environment_id: string, noticeId: string): Promise<Record<string, string>> {
+  const project_id = noticeProjectId((await read($, inbox)).view, noticeId)
+  return { environment_id, notice_id: noticeId, ...(project_id ? { project_id } : {}) }
+}
+
+/** 「✓ 읽음」: 펼치지도 옮기지도 않고 그 알림만 읽음으로 바꾼다. */
+async function readOneNotice($: EngineInterface, noticeId: string): Promise<void> {
+  await readAllNotices($, [noticeId])
+}
+
+/** 「↗」: 그 알림의 웹 상세 화면을 연다. 여는 것으로 읽음이 된다. */
+async function openNoticeWeb($: EngineInterface, noticeId: string): Promise<void> {
+  const known = (await read($, inboxDetails))[noticeId]
+  let url = typeof known === 'object' ? known.url : null
+  const unread = !(await read($, inboxOpen)).includes(noticeId) || !url
+  if (unread) {
+    const environment_id = await environmentId($)
+    if (!environment_id) return
+    const epoch = inboxEpoch
+    const answer = await callAddon($, NOTICE_OPEN_TOOL, await openArgs($, environment_id, noticeId))
+    if (epoch !== inboxEpoch) return
+    if ('code' in answer) {
+      if (await lostLogin($, answer.code)) return
+      await update($, inbox, cur => ({ ...cur, problem: INBOX_FAILED }))
+      return
+    }
+    const got = answer.value as InboxDetailData & { unread_count?: unknown }
+    url = got.url
+    await update($, inboxDetails, cur => ({ ...cur, [noticeId]: { type: got.type, url: got.url, card: got.card, message: got.message } }))
+    await noticesRead($, [noticeId], got.unread_count)
+  }
+  if (url) await openUrl($, url)
+  // 갈 곳이 없는 알림은 펼쳐서 까닭을 보인다.
+  else await update($, inboxOpen, list => (list.includes(noticeId) ? list : [...list, noticeId]))
+}
+
+async function readAllNotices($: EngineInterface, ids: readonly string[]): Promise<void> {
+  const environment_id = await environmentId($)
+  if (!environment_id || ids.length === 0) return
+  const epoch = inboxEpoch
+  const answer = await callAddon($, NOTICES_READ_TOOL, { environment_id, notice_ids: ids.slice(0, 1000) })
+  if (epoch !== inboxEpoch) return
+  if ('code' in answer) {
+    if (await lostLogin($, answer.code)) return
+    await update($, inbox, cur => ({ ...cur, problem: INBOX_FAILED }))
+    return
+  }
+  await noticesRead($, ids.slice(0, 1000), (answer.value as { unread_count?: unknown }).unread_count)
+}
+
+async function moreNotices($: EngineInterface, projectId: string): Promise<void> {
+  if ((await read($, inboxLoads))[projectId]?.loading) return
+  const cursor = (await read($, inbox)).view?.projects.find(p => p.project_id === projectId)?.next_cursor
+  const environment_id = await environmentId($)
+  if (!cursor || !environment_id) return
+  await update($, inboxLoads, cur => ({ ...cur, [projectId]: { loading: true, problem: null } }))
+  const epoch = inboxEpoch
+  const answer = await callAddon($, NOTICES_MORE_TOOL, { environment_id, project_id: projectId, cursor })
+  if (epoch !== inboxEpoch) return
+  if ('code' in answer) {
+    if (await lostLogin($, answer.code)) return
+    await update($, inboxLoads, cur => ({ ...cur, [projectId]: { loading: false, problem: LOAD_FAILED } }))
+    return
+  }
+  const page = answer.value as { items: InboxItemData[]; next_cursor: string | null }
+  await update($, inbox, cur => (cur.view ? { ...cur, view: addInboxPage(cur.view, projectId, page, cursor) } : cur))
+  await update($, inboxLoads, cur => ({ ...cur, [projectId]: { loading: false, problem: null } }))
 }
 
 /** 이 세션의 Claude 앱 세션 id(`local_…`). 데스크톱 앱 밖(터미널 등)에서는 없다. */
@@ -518,12 +801,44 @@ async function openUrl($: EngineInterface, url: string): Promise<boolean> {
   }
 }
 
+/**
+ * 답장하기의 글 둘. `line`은 입력칸에 채워 사용자가 보는 말(대화 ID 없음), `context`는 보낼 때 AI만 읽는 글이다.
+ * `head`는 보낸 글이 채운 글 그대로인지 가리는 첫 문장이다(뒤에 말을 덧붙여도 남는다).
+ */
+type Reply = { head: string; line: string; context: string }
+
+function replyOf(found: NonNullable<ReturnType<typeof findThread>>, locale: PanelLocale): Reply {
+  const { project, thread } = found
+  const text = panelText(locale)
+  // 입력칸에 채우는 말은 사용자의 언어로 쓴다. `context`는 개인 AI만 읽는 글이라 한 벌(한국어)로 둔다.
+  const head = text.replyHead(nameInPrompt(thread.counterpart_name))
+  return {
+    head,
+    line: text.replyLine(head),
+    context: `HEYHED 답장 대상 대화: thread_id ${nameInPrompt(thread.thread_id)}, 프로젝트 ‘${nameInPrompt(project.name)} #${nameInPrompt(project.identifier)}’. thread_id는 tool에만 쓰고 사용자에게 보여 주지 않는다.`,
+  }
+}
+
+/** 입력칸을 채우고, 이 세션에서 다음에 보낼 글에 붙일 것을 남긴다. */
+/** 입력칸을 채운다. 앱이 채우지 못하면(새 대화 등) 말없이 끝내지 않고 알린다. */
+async function fillPrompt($: EngineInterface, text: string): Promise<boolean> {
+  const done = await $.prompt.fill({ text }).catch(() => ({ isFilled: false }))
+  if (!done.isFilled) $.ui.toast(panelText(await localeNow($)).fillFailedNewSession)
+  return done.isFilled
+}
+
+async function fillReply($: EngineInterface, reply: Reply, self: string | null): Promise<void> {
+  if (!(await fillPrompt($, reply.line))) return
+  await $.store.set(`qa-armed-${self ?? ''}`, { head: reply.head, context: reply.context })
+}
+
 /** 지금 이 세션의 입력칸을 채우고, 이 세션을 그 쓰레드의 세션으로 남긴다. */
 async function replyHere($: EngineInterface, threadId: string): Promise<void> {
   const found = findThread((await read($, qa)).view, threadId)
   if (!found) return
-  await $.prompt.fill({ text: replyText(found.project, found.thread) })
-  await bindThread($, threadId, await thisSession($))
+  const self = await thisSession($)
+  await fillReply($, replyOf(found, await localeNow($)), self)
+  await bindThread($, threadId, self)
   await update($, qaAsk, () => null)
 }
 
@@ -537,7 +852,7 @@ async function replyThere($: EngineInterface, threadId: string, target: string):
     await update($, qaAsk, () => ({ threadId, kind: 'blocked' }))
     return
   }
-  await $.store.set('qa-pending', { target, from: (await thisSession($)) ?? '', threadId, text: replyText(found.project, found.thread), at: Date.now() })
+  await $.store.set('qa-pending', { target, from: (await thisSession($)) ?? '', threadId, reply: replyOf(found, await localeNow($)), at: Date.now() })
   await update($, qaAsk, () => ({ threadId, kind: 'moving' }))
   if (!(await openUrl($, `claude://code/continue?session=${target}`))) {
     await $.store.delete('qa-pending')
@@ -557,13 +872,13 @@ async function startReply($: EngineInterface, threadId: string): Promise<void> {
 async function takePending($: EngineInterface): Promise<void> {
   const self = await thisSession($)
   if (!self) return
-  const pending = (await $.store.get('qa-pending')) as { target?: string; from?: string; threadId?: string; text?: string; at?: number } | undefined
-  if (!pending || typeof pending.at !== 'number' || typeof pending.text !== 'string' || typeof pending.threadId !== 'string') return
+  const pending = (await $.store.get('qa-pending')) as { target?: string; from?: string; threadId?: string; reply?: Reply; at?: number } | undefined
+  if (!pending || typeof pending.at !== 'number' || typeof pending.reply?.line !== 'string' || typeof pending.threadId !== 'string') return
   const age = Date.now() - pending.at
   if (pending.target === self) {
     await $.store.delete('qa-pending')
     if (age > PENDING_MAX_MS) return
-    await $.prompt.fill({ text: pending.text })
+    await fillReply($, pending.reply, self)
     await bindThread($, pending.threadId, self)
     return
   }
@@ -576,14 +891,16 @@ async function takePending($: EngineInterface): Promise<void> {
 }
 
 /**
- * 사람이 패널을 연다고 할 때(띠의 「HEYHED 패널 열기」, `/heyhed-panel`): 패널을 열고 내용을 다시 불러온다.
+ * 사람이 패널을 연다고 할 때(입력칸 위의 「대화·알림 보기」, `/heyhed-panel`): 패널을 열고 내용을 다시 불러온다.
  * 이미 열린 id로 `$.ui.open`을 부르면 앱은 제목만 바꾸고 패널을 앞으로 꺼내지 않는다. 그래서 앱을 다시 켜서 되살아난 패널,
  * 패널 자리를 숨겼거나 다른 탭 뒤에 있는 패널은 눌러도 보이지 않았다. 이미 열려 있으면 닫았다가 다시 연다.
  * 사람이 누른 뒤의 열기라 앱이 너비와 관계없이 새로 자리를 잡는다. 패널의 내용(펼친 쓰레드 등)은 세션 메모리에 있어 그대로다.
  */
 async function openPane($: EngineInterface): Promise<boolean> {
   if (await paneIsOpen($)) await $.ui.close({ id: PANE }).catch(() => undefined)
-  const opened = await $.ui.open({ id: PANE, title: PANE_TITLE })
+  // 열 때는 「대화」 탭부터 보인다.
+  await update($, paneTab, () => 'qa' as const)
+  const opened = await $.ui.open({ id: PANE, title: panelText(await localeNow($)).paneTitle(BRAND) })
   recheck($)
   return opened.isPlaced
 }
@@ -595,20 +912,26 @@ async function openPane($: EngineInterface): Promise<boolean> {
  */
 function recheck($: EngineInterface): void {
   wake?.()
-  void loadPanel($)
+  // 사람이 다시 보라고 한 때에 이 컴퓨터의 언어도 다시 읽는다(운영체제의 언어를 바꿨을 수 있다).
+  void loadLang($).catch(() => undefined)
+  void loadPanel($, true)
 }
 
 async function run($: EngineInterface): Promise<void> {
   const found = await findNode($)
   if (!found) {
     $.ui.log('HEYHED: Node.js 22 이상을 찾지 못해 신호 수신 프로그램을 띄우지 않았다', { to: 'debug' })
-    if (await findFolderId($, await $.session.root(), null)) await update($, notice, () => ({ linked: true, down: REASON_TEXT['node-missing'] ?? null, unread: null }))
+    if (await findFolderId($, await $.session.root(), null)) await update($, notice, () => ({ linked: true, down: 'node-missing', unread: null }))
     return
   }
   const { node, home } = found
   runStartedAt = Date.now()
   await look($, home)
-  $.clock.every(2000, () => look($, home))
+  $.clock.every(2000, () => {
+    // 뒤에 있던 패널을 다시 앞으로 가져온 것은 알려 주는 일이 없어, 여기서 함께 살핀다.
+    void seeVisibleThreads($)
+    return look($, home)
+  })
 
   for (;;) {
     // 폴더는 띄울 때마다 다시 읽는다(세션이 임시 폴더에서 진짜 폴더로 옮겨 간다).
@@ -691,6 +1014,8 @@ const DS = {
   rimOpen: '#CF9D7B59',
   panel: '#FFFFFF0A', // glass-panel 칠
   panelRim: '#FFFFFF14', // glass-panel 테두리
+  foldFill: '#FFFFFF14', // 여닫는 프로젝트 줄의 면(alpha-white-48)
+  foldFillHover: '#FFFFFF24',
   primaryFill: '#CF9D7B29', // Primary 칠 16%
   primaryFillHover: '#CF9D7B3D', // 24%
   primaryRim: '#DDB3948C', // 55%
@@ -709,50 +1034,55 @@ const DS = {
 } as const
 /** 제목 아래 상태 점: 받는 중(feedback-success) · 기다림 · 끊김(feedback-error) · 연결 안 됨. */
 const STATE_COLOR = { live: '#A6DDC9', wait: DS.text3, down: '#E47F79', off: DS.text3 } as const
-/** 새로고침 아이콘(선 2px, 둥근 끝). */
-function refreshIcon(color: string): string {
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
-    `<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>`
-  )
-}
 export const register: Register = on => {
-  // 입력칸 위 건수(띠): 연결한 작업 폴더의 세션에서, 읽지 않은 알림이 있을 때 · 실시간으로 받지 못할 때만 보인다.
+  // 입력칸 위 한 줄: 연결한 작업 폴더의 세션에서, 읽지 않은 알림이 있을 때 · 실시간으로 받지 못할 때만 보인다.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const n = await read($, notice)
-    if (e.props.hasSurvey || !n.linked || (n.down === null && !n.unread)) return next(e)
-    const { Box, Text, Button } = $.ui.resolve(e)
-    if (n.down !== null) {
-      // 한 줄로: 마지막으로 받은 수(그때의 시각)와 「실시간 알림 끊김」. 끊긴 까닭은 패널의 안내에 있다.
-      // 패널을 열면(openPane → recheck) 내용과 수를 서버에 다시 묻고, 끝나 있던 수신 프로그램도 다시 띄운다.
-      return (
-        <Box>
-          <Text bold>HEYHED </Text>
-          <Text>{downCountLine(n.unread, n.unreadAt ?? null, new Date().toISOString())} </Text>
-          <Button key="panel" label="HEYHED 대화목록 열기" onPress={() => void openPane($)} />
-        </Box>
-      )
-    }
+    if (e.props.hasSurvey || !n.linked) return next(e)
+    // 새 알림이 있거나 실시간 연결이 끊겼을 때만 한 줄: 문장 하나와 「대화·알림 보기」 버튼 하나(HEYHED 대화·알림을 연다).
+    const below = await next(e)
+    if (n.down === null && (n.unread ?? 0) === 0) return below
+    const locale = await localeNow($)
+    const openLabel = panelText(locale).openPane
+    const table = $.ui.resolve(e)
+    const { Box, Text, Button } = table
+    const Svg = 'Svg' in table ? table.Svg : null // 터미널에는 그림이 없다
+    const GLASS = '#22292B' // glass-default 칠을 page 바탕에 겹친 색(흐림은 플러그인에서 안 된다)
+    const open = () => void openPane($)
     return (
-      <Box>
-        <Text bold>HEYHED </Text>
-        <Text>읽지 않은 알림 {countLabel(n.unread ?? 0)} </Text>
-        <Button key="panel" label="HEYHED 대화목록 열기" onPress={() => void openPane($)} />
+      <Box flexDirection="column">
+        {below}
+        <Box width="100%" backgroundColor={GLASS} borderStyle="round" borderColor={DS.rim} paddingX="md" gap={1} justifyContent="space-between" alignItems="center">
+          <Box gap={1} alignItems="center">
+            <Text color={DS.brass}>▎</Text>
+            {Svg
+              ? <Svg key="brand" source={BRAND_SVG} alt="HEYHED" width={22} height={22} />
+              : <Text weight="bold" color={DS.brass}>H</Text>}
+            <Text weight="bold" color={DS.text}>{bandText(downOf(n), locale)}</Text>
+          </Box>
+          <Button key="panel" label={openLabel} plain onPress={open}>
+            <Box key="panel-face" backgroundColor={DS.card} borderStyle="round" borderColor={DS.panelRim} hover={{ borderColor: DS.brass }} paddingX="md">
+              <Text size="caption" weight="bold" color={DS.brassText}>{openLabel}</Text>
+            </Box>
+          </Button>
+        </Box>
       </Box>
     )
   }).catch(() => undefined)
 
-  // 대화를 오른쪽 클릭한 메뉴의 「HEYHED 패널 열기」(데스크톱 앱만 이 메뉴를 그린다). 띠와 같이 HEYHED에 연결한 폴더의 세션에서만 둔다.
-  // 띠는 알림이 없으면 사라지므로, 알림이 없을 때도 `/heyhed-panel`을 치지 않고 여는 길이다.
+  // 대화를 오른쪽 클릭한 메뉴의 「HEYHED 대화·알림 열기」(데스크톱 앱만 이 메뉴를 그린다). 연결하지 않은 폴더의 세션에도 둔다.
+  // 입력칸 위 한 줄은 알림이 없으면 사라지므로, 알림이 없을 때도 `/heyhed-panel`을 치지 않고 여는 길이다.
   // 앱의 오른쪽 패널 「+」 목록에는 플러그인이 항목을 넣을 수 없어(엔진 API에 없다) 이 메뉴를 쓴다.
   on('ui.render', { component: 'ContextMenu' }, async ($, e, next) => {
     const n = await read($, notice)
-    if (!n.linked) return next(e)
+    // 연결하지 않은 폴더에서도 대화·알림을 열 수 있게 둔다(처음 쓰는 사람은 명령 이름을 모른다).
     const { Button, Text } = $.ui.resolve(e)
-    const note = n.down !== null ? downCountLine(n.unread, n.unreadAt ?? null, new Date().toISOString()) : n.unread ? `읽지 않은 알림 ${countLabel(n.unread)}` : '질의응답 대화 · 알림'
+    const locale = await localeNow($)
+    const text = panelText(locale)
+    const note = !n.linked ? text.off : n.down !== null ? downCountLine(n.unread, n.unreadAt ?? null, new Date().toISOString(), locale) : n.unread ? text.unreadCount(countLabel(n.unread)) : text.menuNote
     return (
       <Button key="heyhed-panel" onPress={() => void openPane($)}>
-        HEYHED 대화목록 열기 <Text dimColor>{note}</Text>
+        {text.menuOpen(BRAND)} <Text dimColor>{note}</Text>
       </Button>
     )
   }).catch(() => undefined)
@@ -765,16 +1095,14 @@ export const register: Register = on => {
   // - 그라데이션 · 그림자 · 뒤 흐림은 없다. 화면 배경의 번짐은 흐린 상자(blur, 한 화면에 넷까지)로, 유리 칠은 평균 색으로 옮긴다.
   // - Box에는 모서리 둥글기 값이 없다. 둥근 테두리로만 모서리가 둥글고, 테두리는 위아래로 한 줄씩 높이를 더한다.
   //   그래서 작은 표시(새 메시지 수 · 폴더 표시 · 날짜 구분)는 칠한 상자 대신 점과 색 글자로 그린다(작은 칠은 네모로 보인다).
-  // - Svg는 둘까지(로고 · 새로고침 아이콘). Svg가 여럿이면 데스크톱 앱이 패널 높이를 잘못 재 맨 아래가 잘릴 수 있다. 둘까지는 괜찮다.
+  // - Svg는 로고 하나만. Svg가 여럿이면 데스크톱 앱이 패널 높이를 잘못 재 맨 아래에서 떨리고 잘린다.
   // - JSX가 전역 h로 그려지므로 변수 이름 h를 쓰지 않는다.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const els = $.ui.resolve(e)
     const { Box, Text, Button, Link } = els
-    // 로고와 새로고침 아이콘은 Svg로 그린다. Svg가 없는 화면은 로고를 빼고 아이콘은 글자로 그린다.
+    // 로고만 Svg로 그린다. Svg가 없는 화면은 로고를 뺀다. 새로고침은 글자(↻)다.
     const Svg = 'Svg' in els ? els.Svg : null
     const panel = await read($, qa)
-    // 웹 알림함: 서버가 알려 준 웹 주소. 받기 전에는 빌드할 때 넣은 주소.
-    const webInbox = webInboxUrl(panel.view, WEB_FALLBACK)
     const open = await read($, qaOpen)
     const ask = await read($, qaAsk)
     const filter = await read($, qaFilter)
@@ -786,15 +1114,22 @@ export const register: Register = on => {
     const bound = await boundSessions($)
     const boundHere: Record<string, 'here' | 'elsewhere'> = {}
     for (const [threadId, session] of Object.entries(bound)) boundHere[threadId] = self && session === self ? 'here' : 'elsewhere'
+    const locale = await localeNow($)
+    const PANEL_TEXT = panelText(locale)
+    const INBOX_TEXT = inboxText(locale)
+    const down = downOf(n)
+    // 받지 못한 까닭은 값으로 들고 있다가 그릴 때 그 언어의 문장으로 바꾼다.
+    const loginProblem = panel.problem !== null && isLoginCode(panel.problem)
 
     const model = buildPanel({
+      locale,
       view: panel.view,
       loading: panel.status === 'loading',
-      problem: panel.problem,
+      problem: panel.problem === null ? null : problemText(panel.problem, locale, true),
       checkedAt: panel.checkedAt,
       // 실시간 알림이 끊긴 까닭은 패널의 안내에 보인다(띠는 「실시간 알림 끊김」 한 줄).
       live: !n.linked ? 'off' : n.down !== null ? 'down' : 'live',
-      liveReason: n.down,
+      liveReason: down,
       folderKnown: true,
       open,
       asks: ask ? { [ask.threadId]: ask.kind } : {},
@@ -806,6 +1141,10 @@ export const register: Register = on => {
       projectToggles,
       now: new Date().toISOString(),
     })
+    const connect = model.connect ?? (panel.view === null && loginProblem ? PANEL_TEXT.connect : null)
+    // 로그인 전이면 볼 것이 없다. 안내 상자 · 탭 · 목록 대신 말 한 번과 「연결하기」 하나만 보인다.
+    const elsewhere = down === 'logged-out' || panel.problem === 'environment_logged_out'
+    const signedOut = loginProblem || (panel.view === null && (down === 'logged-out' || down === 'app-signed-out'))
 
     type Tone = 'primary' | 'secondary' | 'tertiary'
     const FACE: Record<Tone, { fill: string; hover: string; rim: string; fg: string }> = {
@@ -829,7 +1168,7 @@ export const register: Register = on => {
 
     const chip = (key: string, label: string, active: boolean, press: () => void) => (
       <Button key={key} label={label} plain onPress={press}>
-        <Box key={`${key}-face`} backgroundColor={active ? DS.primaryFill : DS.panel} borderStyle="round" borderColor={active ? DS.primaryRim : DS.panelRim} hover={{ borderColor: DS.brass }} paddingX="md">
+        <Box key={`${key}-face`} backgroundColor={active ? DS.primaryFill : DS.panel} borderStyle="round" borderColor={active ? DS.primaryRim : DS.panelRim} hover={{ borderColor: DS.brass }} paddingX="md" paddingY="xs">
           <Text size="caption" weight={active ? 'bold' : 'medium'} color={active ? DS.brassText : DS.text2}>
             {label}
           </Text>
@@ -869,8 +1208,8 @@ export const register: Register = on => {
     const body = (id: string, text: string, mine: boolean) => (
       <Box key={`body-${id}`} flexDirection="column" gap="sm">
         {bodyParts(text).map((part, i) => {
-          const topic = part.label === '주제'
-          const none = part.lines.length === 1 && part.lines[0] === '없음'
+          const topic = isTopicLabel(part.label)
+          const none = isNoneOnly(part.lines)
           return (
             <Box key={`part-${id}-${i}`} flexDirection="column">
               {part.label ? (
@@ -906,7 +1245,14 @@ export const register: Register = on => {
             </Text>
           </Box>
           <Box backgroundColor={m.mine ? DS.mineBubble : DS.theirBubble} borderStyle="round" borderColor={m.mine ? DS.mineRim : DS.theirRim} paddingX="md" paddingY="sm">
-            {body(m.id, m.body, m.mine)}
+            {m.erased ? (
+              // 지운 메시지: 메시지가 아니라 지워졌다는 안내라 옅은 글 한 줄로만 보인다.
+              <Text key={`erased-${m.id}`} size="footnote" color={DS.text3}>
+                {m.body}
+              </Text>
+            ) : (
+              body(m.id, m.body, m.mine)
+            )}
           </Box>
         </Box>
       </Box>
@@ -1022,17 +1368,277 @@ export const register: Register = on => {
       </Box>
     )
 
-    const stat = (key: string, label: string, value: string, accent: boolean, link: string | null) => (
-      <Box key={key} flexDirection="column" flexGrow={1} flexShrink={1} backgroundColor={accent ? DS.primaryFill : DS.panel} borderStyle="round" borderColor={accent ? DS.primaryRim : DS.panelRim} paddingX="md" paddingY="sm">
-        <Text size="caption" weight="bold" color={accent ? DS.taupe : DS.text2}>
-          {label}
-        </Text>
-        <Box justifyContent="space-between" alignItems="center" gap="sm">
-          <Text size="title" weight="bold" tabular color={accent ? DS.brassText : DS.text}>
-            {value}
-          </Text>
-          {link ? <Link key={`${key}-go`} href={webInbox} label={link} /> : null}
+    const tab = await read($, paneTab)
+    const box = await read($, inbox)
+    const notices =
+      tab === 'notice'
+        ? buildInbox({
+            view: box.view,
+            stale: box.stale,
+            loading: box.loading,
+            locale,
+            problem: box.problem === null ? null : box.problem === INBOX_FAILED ? INBOX_TEXT.failed : problemText(box.problem, locale, true),
+            filter: await read($, inboxFilter),
+            markable: await read($, inboxMarkable),
+            open: await read($, inboxOpen),
+            details: await read($, inboxDetails),
+            openState: await read($, inboxSections),
+            moreLoads: await read($, inboxLoads),
+            hereProjectId: panel.view?.here.project_id ?? null,
+          })
+        : null
+    // 탭 옆의 수: 「대화」는 대화의 안 읽은 메시지, 「알림」은 웹 종과 같은 수.
+    const talkUnread = panel.view ? Math.max(0, panel.view.unread_count - panel.view.other_unread_count) : null
+    const noticeUnread = panel.view ? panel.view.other_unread_count : null
+    const TONE: Record<InboxTone, string> = { determined: '#9FD3A8', comment: '#E2C3AF', published: '#9CC3E6', discarded: '#F09A93', other: '#C9C5BE' }
+    const READ_TONE = '#8B8A86'
+
+    const paneTabButton = (key: string, label: string, active: boolean, press: () => void) => (
+      <Box key={`${key}-slot`} flexGrow={1} flexDirection="column">
+        <Button key={key} label={label} plain onPress={press}>
+          <Box key={`${key}-face`} justifyContent="center" backgroundColor={active ? DS.brass : DS.panel} borderStyle="round" borderColor={active ? DS.brass : DS.panelRim} hover={{ borderColor: DS.brass }} paddingY="xs">
+            <Text weight="bold" color={active ? DS.page : DS.text2}>
+              {label}
+            </Text>
+          </Box>
+        </Button>
+      </Box>
+    )
+
+    const paragraph = (key: string, text: string, color: string) => (
+      <Text key={key} size="footnote" color={color}>
+        {text}
+      </Text>
+    )
+
+    // 펼친 카드의 칸 하나: 작은 이름 아래에 내용.
+    const panelBox = (key: string, label: string, children: RenderChildren) => (
+      <Box key={key} flexDirection="column" backgroundColor={DS.panel} borderStyle="round" borderColor={DS.panelRim} paddingX="md" paddingY="sm">
+        {mark(`${key}-t`, label, DS.text3)}
+        {children}
+      </Box>
+    )
+
+    const noticeWeb = (c: InboxCard) =>
+      c.canOpenWeb ? (
+        <Button key={`web-${c.id}`} label={INBOX_TEXT.goWeb} plain onPress={() => void openNoticeWeb($, c.id)}>
+          <Box key={`webf-${c.id}`} flexShrink={0} hover={{ backgroundColor: '#F0D7BE34' }} paddingX="sm">
+            <Text size="footnote" weight="bold" color={DS.brass}>
+              {INBOX_TEXT.goWeb}
+            </Text>
+          </Box>
+        </Button>
+      ) : null
+
+    // 알림 상자는 ↗ · 읽음 · AI와 이어서를 빼고 어디를 눌러도 펼치고 접힌다. 버튼 안에는 다른 버튼을 넣지 못해 조각마다 감싼다.
+    const noticePress = (c: InboxCard, key: string, children: Parameters<typeof h>[2], gap: 'xs' | 'sm' = 'xs') => (
+      <Button key={key} label={`${c.kind} ${c.title}`} plain onPress={() => void toggleNotice($, c.id)}>
+        <Box key={`${key}-face`} width="100%" flexDirection="column" gap={gap} paddingX="md">
+          {children}
         </Box>
+      </Button>
+    )
+
+    const noticeDetail = (c: InboxCard, d: NonNullable<InboxCard['detail']>) => {
+      const comments = d.commentsLabel
+        ? panelBox(`nc-${c.id}`, d.commentsLabel, d.comments.map(m => paragraph(`ncm-${m.id}`, m.line, m.deleted ? DS.text3 : DS.text)))
+        : null
+      if (!d.heading) {
+        return (
+          <Box key={`nd-${c.id}`} flexDirection="column">
+            {d.note ? noticePress(c, `nrown-${c.id}`, paragraph(`nn-${c.id}`, d.note, DS.text2)) : null}
+          </Box>
+        )
+      }
+      return (
+        <Box key={`nd-${c.id}`} flexDirection="column" gap="sm">
+          <Box width="100%" justifyContent="space-between" alignItems="flex-start">
+            <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+              {noticePress(c, `nhead-${c.id}`, [
+                <Box key={`ns-${c.id}`} gap="sm" alignItems="center">
+                  {d.status ? (
+                    <Text key={`nsb-${c.id}`} size="caption" weight="bold" color={DS.brassText} backgroundColor={DS.primaryFill}>
+                      {`\u00a0\u00a0${d.status}\u00a0\u00a0`}
+                    </Text>
+                  ) : null}
+                  {d.statusNote ? paragraph(`nsn-${c.id}`, d.statusNote, DS.text2) : null}
+                </Box>,
+                <Text key={`nh-${c.id}`} size="heading" weight="bold" color={DS.text}>
+                  {d.heading}
+                </Text>,
+              ])}
+            </Box>
+            {c.canOpenWeb ? (
+              <Box flexShrink={0} paddingX="md">
+                {noticeWeb(c)}
+              </Box>
+            ) : null}
+          </Box>
+          {noticePress(c, `nrowc-${c.id}`, [
+            d.meta.length > 0 ? (
+              <Box key={`nms-${c.id}`} flexDirection="column">
+                {d.meta.map((line, i) => (
+                  <Text key={`nm-${c.id}-${i}`} size="caption" color={DS.text3}>
+                    {line}
+                  </Text>
+                ))}
+              </Box>
+            ) : null,
+            d.commentsFirst ? comments : null,
+            ...d.lines.map((line, i) => panelBox(`nl-${c.id}-${i}`, line.label, paragraph(`nlt-${c.id}-${i}`, line.text, DS.text))),
+            d.links.length > 0 ? panelBox(`nk-${c.id}`, INBOX_TEXT.linked, d.links.map((line, i) => paragraph(`nkt-${c.id}-${i}`, line, DS.text2))) : null,
+            d.commentsFirst ? null : comments,
+          ], 'sm')}
+          {d.resume ? (
+            <Box key={`nr-${c.id}`} width="100%" justifyContent="flex-end" paddingX="md" paddingY="xs">
+              {btn(`resume-${c.id}`, INBOX_TEXT.resume, 'primary', () => void fillPrompt($, d.resume ?? ''))}
+            </Box>
+          ) : null}
+          {d.resumeNote
+            ? noticePress(c, `nrowd-${c.id}`, [
+                // 다른 프로젝트: 누를 수 없는 흐린 모양만 보인다.
+                <Box key={`nrdb-${c.id}`} justifyContent="flex-end">
+                  <Box key={`nrdf-${c.id}`} borderStyle="round" borderColor={DS.panelRim} paddingX="md">
+                    <Text size="footnote" color={DS.text3}>
+                      {INBOX_TEXT.resume}
+                    </Text>
+                  </Box>
+                </Box>,
+                paragraph(`nrn-${c.id}`, d.resumeNote, DS.text3),
+              ])
+            : null}
+        </Box>
+      )
+    }
+
+    // 안 읽은 알림만 밝은 면과 테두리, 읽은 알림은 펼쳐 두어도 바닥색으로 가라앉힌다.
+    const noticeTop = (c: InboxCard) => (
+      <Box gap="sm" alignItems="center" flexShrink={1}>
+        {mark(`nkind-${c.id}`, c.unread ? `${c.tone === 'determined' ? '✓' : '●'} ${c.kind}` : c.kind, c.unread ? TONE[c.tone] : READ_TONE)}
+        {c.badge ? (
+          <Box key={`nbadge-${c.id}`} flexShrink={0}>
+            <Text size="caption" weight="bold" color={DS.page} backgroundColor={DS.brass}>
+              {`\u00a0${c.badge.split(' | ')[0]}\u00a0`}
+            </Text>
+            <Text size="caption" weight="bold" color="#F2D2B6" backgroundColor={DS.primaryFill}>
+              {`\u00a0${c.badge.split(' | ').slice(1).join(' | ')}\u00a0`}
+            </Text>
+          </Box>
+        ) : null}
+        <Text size="caption" color={DS.text3} wrap="truncate-end">
+          {c.target}
+        </Text>
+      </Box>
+    )
+
+    const noticeCard = (c: InboxCard) => (
+      <Box
+        key={`n-${c.id}`}
+        flexDirection="column"
+        backgroundColor={c.unread ? DS.cardOpen : DS.page}
+        borderStyle="round"
+        borderColor={c.unread ? DS.rimOpen : DS.rim}
+        hover={{ backgroundColor: DS.cardHover, borderColor: DS.rimOpen }}
+        paddingY="xs"
+      >
+        {/* 카드 상세를 펼치면 알림 부분은 빼고 상세만 보인다. */}
+        {c.detail?.heading ? null : (
+          <Box key={`nbody-${c.id}`} flexDirection="column">
+            <Box width="100%" justifyContent="space-between" alignItems="flex-start">
+              <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+                {noticePress(c, `nrow-${c.id}`, [
+                  noticeTop(c),
+                  <Text key={`nrowt-${c.id}`} weight={c.unread ? 'bold' : 'medium'} color={c.unread ? DS.text : DS.text2}>
+                    {c.title}
+                  </Text>,
+                  c.unread ? null : (
+                    <Text key={`nrowf-${c.id}`} size="caption" color={DS.text3}>
+                      {c.body}
+                    </Text>
+                  ),
+                ])}
+              </Box>
+              {c.canOpenWeb ? (
+                <Box flexShrink={0} paddingX="md">
+                  {noticeWeb(c)}
+                </Box>
+              ) : null}
+            </Box>
+            {/* 안 읽은 알림은 설명 줄 옆에 「✓ 읽음」을 둔다. 설명 줄도 누르는 곳이라 아랫부분을 눌러도 펼쳐진다. */}
+            {c.unread ? (
+              <Box key={`nur-${c.id}`} width="100%" justifyContent="space-between" alignItems="center">
+                <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+                  {noticePress(
+                    c,
+                    `nrowb-${c.id}`,
+                    <Text size="caption" color={DS.text3}>
+                      {c.body}
+                    </Text>,
+                  )}
+                </Box>
+                <Box flexShrink={0} paddingX="md">
+                  <Button key={`one-${c.id}`} label={INBOX_TEXT.markOne} plain onPress={() => void readOneNotice($, c.id)}>
+                    <Box key={`onef-${c.id}`} flexShrink={0} paddingX="sm" hover={{ backgroundColor: '#F0D7BE34' }}>
+                      <Text size="caption" weight="bold" color={DS.brass}>
+                        {INBOX_TEXT.markOne}
+                      </Text>
+                    </Box>
+                  </Button>
+                </Box>
+              </Box>
+            ) : null}
+          </Box>
+        )}
+        {c.detail ? noticeDetail(c, c.detail) : null}
+      </Box>
+    )
+
+    // 안 읽은 수는 식별자 바로 옆의 파란 「● 2」다. 작은 상자는 데스크톱 앱에서 네모지게 커져서 글자로만 보인다.
+    // 눌러서 여닫는 프로젝트 줄의 면(웹 알림함의 묶음 머리). 열려 있으면 놋쇠색 테두리.
+    const foldFace = (key: string, open: boolean, children: RenderChildren) => (
+      <Box key={key} backgroundColor={DS.foldFill} borderStyle="round" borderColor={open ? DS.primaryRim : DS.panelRim} hover={{ backgroundColor: DS.foldFillHover, borderColor: DS.brass }} paddingX="md" paddingY="xs" justifyContent="space-between" alignItems="center" gap="sm">
+        {children}
+      </Box>
+    )
+
+    const sectionHead = (s: InboxModel['sections'][number]) => (
+      <Box key={`nghf-${s.id}`} gap="sm" alignItems="center">
+        <Text weight="bold" color={DS.text} wrap="truncate-end">
+          {s.name}
+        </Text>
+        <Text size="caption" color={DS.text3}>
+          {s.identifier}
+        </Text>
+        {s.unread ? mark(`nsu-${s.id}`, `● ${s.unread}`, '#6FA0E8') : null}
+        {s.badge ? mark(`nbg-${s.id}`, `· ${s.badge}`, s.here ? DS.brass : DS.text3) : null}
+      </Box>
+    )
+
+    const noticeBody = (m: InboxModel) => (
+      <Box key="inbox" flexDirection="column" gap="lg">
+        <Box key="inbox-filter" justifyContent="space-between" alignItems="center" gap="sm">
+          <Box gap="xs">
+            {chip('n-all', m.filter.allLabel, m.filter.active === 'all', () => void update($, inboxFilter, () => 'all' as const))}
+            {chip('n-unread', m.filter.unreadLabel, m.filter.active === 'unread', () => void update($, inboxFilter, () => 'unread' as const))}
+          </Box>
+          {m.unreadIds.length > 0 ? btn('read-all', INBOX_TEXT.markAll, 'tertiary', () => void readAllNotices($, m.unreadIds)) : null}
+        </Box>
+        {m.notice ? paragraph('inbox-note', m.notice, DS.text2) : null}
+        {m.empty ? paragraph('inbox-empty', m.empty, DS.text2) : null}
+        {m.sections.map(s => (
+          <Box key={`ng-${s.id}`} flexDirection="column" gap="sm">
+            {s.headless ? null : s.foldable ? (
+              <Button key={`ngh-${s.id}`} label={PANEL_TEXT.fold(s.name, s.open)} plain onPress={() => void update($, inboxSections, cur => ({ ...cur, [s.id]: !s.open }))}>
+                {foldFace(`ngf-${s.id}`, s.open, sectionHead(s))}
+              </Button>
+            ) : (
+              sectionHead(s)
+            )}
+            {s.open && s.empty ? paragraph(`nge-${s.id}`, s.empty, DS.text3) : null}
+            {s.open ? s.cards.map(noticeCard) : null}
+            {s.open && s.more ? moreButton(`nmore-${s.id}`, s.more, () => void moreNotices($, s.id)) : null}
+          </Box>
+        ))}
       </Box>
     )
 
@@ -1047,16 +1653,14 @@ export const register: Register = on => {
           borderColor={strong ? DS.primaryRim : DS.secondaryFill}
           hover={{ backgroundColor: strong ? DS.primaryFillHover : DS.secondaryFillHover, borderColor: DS.brass }}
           paddingX="sm"
+          paddingY="xs"
           justifyContent="center"
           alignItems="center"
         >
-          {Svg ? (
-            <Svg key="refresh-icon" source={refreshIcon(strong ? DS.brassText : DS.text2)} alt={model.header.refreshLabel} width={18} height={18} />
-          ) : (
-            <Text size="heading" weight="bold" color={strong ? DS.brassText : DS.text2}>
-              ↻
-            </Text>
-          )}
+          {/* 새로고침은 글자로 그린다. 패널에 Svg가 둘이면 맨 아래에서 화면이 떨리고 잘렸다. */}
+          <Text size="heading" weight="bold" color={strong ? DS.brassText : DS.text2}>
+            ↻
+          </Text>
         </Box>
       </Button>
     )
@@ -1071,7 +1675,7 @@ export const register: Register = on => {
                 <Text size="heading" weight="bold" color={DS.text}>
                   {model.header.title}
                 </Text>
-                {model.header.checkedLabel ? (
+                {!signedOut && model.header.checkedLabel ? (
                   <Box gap="xs" alignItems="center">
                     <Text size="caption" color={STATE_COLOR[model.header.state]}>
                       ●
@@ -1086,73 +1690,104 @@ export const register: Register = on => {
             {refreshButton}
           </Box>
 
-          {model.notices.map((item, i) => (
-            <Box
-              key={`notice-${i}`}
-              backgroundColor={item.tone === 'warning' ? DS.errorFill : DS.infoFill}
-              borderStyle="round"
-              borderColor={item.tone === 'warning' ? DS.errorRim : DS.panelRim}
-              paddingX="md"
-              paddingY="sm"
-            >
-              <Text size="footnote" color={item.tone === 'warning' ? DS.errorText : DS.text2}>
-                {item.text}
+          {signedOut ? (
+            <Box key="signed-out" flexDirection="column" alignItems="center" gap="md" paddingY="xl">
+              <Text size="heading" weight="bold" color={DS.text}>
+                {PANEL_TEXT.signedOutTitle}
+              </Text>
+              <Text size="footnote" color={DS.text2}>
+                {elsewhere ? PANEL_TEXT.signedOutElsewhere : PANEL_TEXT.signedOutBody}
+              </Text>
+              {btn('connect', PANEL_TEXT.connect.label, 'primary', () => void $.prompt.fill({ text: PANEL_TEXT.connect.prompt }))}
+              <Text size="caption" color={DS.text3}>
+                {PANEL_TEXT.signedOutHint}
               </Text>
             </Box>
-          ))}
-
-          {model.summary ? (
-            <Box key="summary" gap="sm">
-              {stat('s-new', model.summary.newMessages.label, model.summary.newMessages.valueLabel, model.summary.newMessages.value > 0, null)}
-              {stat('s-other', model.summary.others.label, model.summary.others.valueLabel, false, model.summary.others.linkLabel)}
+          ) : (
+            <Box key="pane-body" flexDirection="column" gap="lg">
+            <Box key="pane-tabs" gap="xs">
+              {paneTabButton('tab-qa', tabLabel(INBOX_TEXT.qaTab, talkUnread), tab === 'qa', () => void showTab($, 'qa'))}
+              {paneTabButton('tab-notice', tabLabel(INBOX_TEXT.tab, noticeUnread), tab === 'notice', () => void showTab($, 'notice'))}
             </Box>
-          ) : null}
+            <Box key="pane-tabs-line" height={0.15} width="100%" backgroundColor={DS.brass} />
 
-          {model.tabs ? (
-            <Box key="tabs" gap="xs" alignItems="center">
-              {chip('f-all', model.tabs.allLabel, model.tabs.active === 'all', () => void update($, qaFilter, () => 'all' as const))}
-              {chip('f-unread', model.tabs.unreadLabel, model.tabs.active === 'unread', () => void update($, qaFilter, () => 'unread' as const))}
-            </Box>
-          ) : null}
-
-          {model.empty ? (
-            <Text size="footnote" color={DS.text2}>
-              {model.empty}
-            </Text>
-          ) : null}
-
-          {model.sections.map(section => (
-            <Box key={`p-${section.id}`} flexDirection="column" gap="sm">
-              {/* 프로젝트 줄을 누르면 그 프로젝트의 쓰레드를 접고 펼친다. 줄의 모양은 그대로다(표시 · 면 없음). */}
-              <Button key={`ph-${section.id}`} label={`${section.name} ${section.open ? '접기' : '펼치기'}`} plain onPress={() => void toggleProject($, section.id)}>
-              <Box key={`phf-${section.id}`} justifyContent="space-between" alignItems="center" gap="sm">
-                <Box gap="sm" alignItems="center" flexShrink={1}>
-                  <Text weight="bold" color={DS.text} wrap="truncate-end">
-                    {section.name}
-                  </Text>
-                  <Text size="caption" color={DS.text3}>
-                    {section.identifier}
-                  </Text>
-                  {mark(`c-${section.id}`, `· ${section.badge.text}`, section.badge.kind === 'here' ? DS.brass : DS.text3)}
-                </Box>
-                {section.unread ? (
-                  <Text size="caption" weight="semibold" color={DS.taupe}>
-                    {section.unread}
-                  </Text>
+            {/* 끊김 · 연결 안 함 안내. 알림 탭이 같은 글을 이미 보이면 뺀다. 「연결하기」는 왜 연결하는지 적힌 안내 상자 안에 둔다. */}
+            {model.notices.filter(item => item.text !== notices?.notice && !(tab === 'notice' && item.talkOnly)).map((item, i) => (
+              <Box
+                key={`notice-${i}`}
+                backgroundColor={item.tone === 'warning' ? DS.errorFill : DS.infoFill}
+                borderStyle="round"
+                borderColor={item.tone === 'warning' ? DS.errorRim : DS.panelRim}
+                paddingX="md"
+                paddingY="sm"
+                flexDirection="column"
+                gap="sm"
+              >
+                <Text size="footnote" color={item.tone === 'warning' ? DS.errorText : DS.text2}>
+                  {item.text}
+                </Text>
+                {connect && item.talkOnly ? (
+                  <Box key="notice-connect" justifyContent="flex-end">
+                    {chip('connect', connect.label, true, () => void $.prompt.fill({ text: connect.prompt }))}
+                  </Box>
                 ) : null}
               </Box>
-              </Button>
-              {section.open && section.empty ? (
-                <Box justifyContent="center" backgroundColor={DS.panel} borderStyle="round" borderColor={DS.panelRim} paddingY="sm">
-                  <Text size="footnote" color={DS.text3}>
-                    {section.empty}
-                  </Text>
-                </Box>
-              ) : null}
-              {section.open ? section.cards.map(card) : null}
-              {section.open && section.more ? moreButton(`more-${section.id}`, section.more, () => void moreThreads($, section.id)) : null}
+            ))}
+
+            {/* 위에서 이미 못 불러온 까닭을 알렸고 보일 알림도 없으면, 필터와 두 번째 안내를 덧붙이지 않는다. */}
+              {notices && !(box.view === null && !box.loading && model.notices.some(item => item.tone === 'warning')) ? noticeBody(notices) : null}
+
+            {!notices && model.tabs ? (
+              <Box key="tabs" gap="xs" alignItems="center">
+                {chip('f-all', model.tabs.allLabel, model.tabs.active === 'all', () => void update($, qaFilter, () => 'all' as const))}
+                {chip('f-unread', tabLabel(INBOX_TEXT.unreadOnly, talkUnread), model.tabs.active === 'unread', () => void update($, qaFilter, () => 'unread' as const))}
+              </Box>
+            ) : null}
+
+            {!notices && model.empty ? (
+              <Text size="footnote" color={DS.text2}>
+                {model.empty}
+              </Text>
+            ) : null}
+
+            {!notices && model.ask ? (
+              <Box key="start-ask">{btn('ask', model.ask.label, 'primary', () => void $.prompt.fill({ text: model.ask?.prompt ?? '' }))}</Box>
+            ) : null}
+
+            {(notices ? [] : model.sections).map(section => (
+              <Box key={`p-${section.id}`} flexDirection="column" gap="sm">
+                {/* 프로젝트 줄을 누르면 그 프로젝트의 쓰레드를 접고 펼친다. 눌리는 줄로 보이게 색 면을 둔다. */}
+                <Button key={`ph-${section.id}`} label={PANEL_TEXT.fold(section.name, section.open)} plain onPress={() => void toggleProject($, section.id)}>
+                {foldFace(`phf-${section.id}`, section.open, [
+                  <Box key={`phl-${section.id}`} gap="sm" alignItems="center" flexShrink={1}>
+                    <Text weight="bold" color={DS.text} wrap="truncate-end">
+                      {section.name}
+                    </Text>
+                    <Text size="caption" color={DS.text3}>
+                      {section.identifier}
+                    </Text>
+                    {mark(`c-${section.id}`, `· ${section.badge.text}`, section.badge.kind === 'here' ? DS.brass : DS.text3)}
+                  </Box>,
+                  section.unread ? (
+                    <Text size="caption" weight="semibold" color={DS.taupe}>
+                      {section.unread}
+                    </Text>
+                  ) : null,
+                ])}
+                </Button>
+                {section.open && section.empty ? (
+                  <Box justifyContent="center" backgroundColor={DS.panel} borderStyle="round" borderColor={DS.panelRim} paddingY="sm">
+                    <Text size="footnote" color={DS.text3}>
+                      {section.empty}
+                    </Text>
+                  </Box>
+                ) : null}
+                {section.open ? section.cards.map(card) : null}
+                {section.open && section.more ? moreButton(`more-${section.id}`, section.more, () => void moreThreads($, section.id)) : null}
+              </Box>
+            ))}
             </Box>
-          ))}
+          )}
         </Box>
       </Box>
     )
@@ -1161,7 +1796,7 @@ export const register: Register = on => {
   // 패널 끝까지 스크롤하면 마지막 프로젝트의 다음 쓰레드 쪽을 읽는다. 이 알림을 보내지 않는 앱에서는 「이전 쓰레드 더 보기」를 누른다.
   on('ui.scroll', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     const result = await next(e)
-    if (e.contentRows > e.bodyRows && e.offset + e.bodyRows >= e.contentRows - 2) {
+    if ((await read($, paneTab)) === 'qa' && e.contentRows > e.bodyRows && e.offset + e.bodyRows >= e.contentRows - 2) {
       const last = (await read($, qa)).view?.projects.at(-1)
       // 접힌 프로젝트는 더 읽지 않는다.
       if (last?.next_cursor && projectOpen({ projectToggles: await read($, qaProjectToggles) }, last)) void moreThreads($, last.project_id)
@@ -1169,11 +1804,22 @@ export const register: Register = on => {
     return result
   }).catch(() => ({}))
 
+  // 답장하기로 채운 글을 보낼 때, 대화 ID를 화면에 보이지 않게 붙인다. 채운 글을 지우고 다른 말을 보내면 붙이지 않고 잊는다.
+  on('prompt.submit', async ($, e, next) => {
+    if (e.command || e.isMeta) return next(e)
+    const key = `qa-armed-${(await thisSession($)) ?? ''}`
+    const armed = (await $.store.get(key)) as { head?: string; context?: string } | undefined
+    if (!armed || typeof armed.head !== 'string' || typeof armed.context !== 'string') return next(e)
+    await $.store.delete(key)
+    return next(e.text.includes(armed.head) ? { ...e, context: [...(e.context ?? []), armed.context] } : e)
+  }).catch((_$, e, next) => next(e))
+
   on('command.run', { command: 'heyhed-panel' }, async $ => {
     // 이미 열린 패널(앱을 다시 켜서 되살아난 패널, 숨겨진 패널)도 openPane이 닫았다가 다시 열어 보이게 한다.
     const placed = await openPane($)
-    return { text: placed ? 'HEYHED 대화목록을 열었습니다.' : 'HEYHED 대화목록을 이 화면에 그릴 수 없습니다.' }
-  }).catch(() => ({ text: 'HEYHED 대화목록을 열지 못했습니다.' }))
+    const text = panelText(await localeNow($))
+    return { text: placed ? text.paneOpened(BRAND) : text.paneNotDrawn(BRAND) }
+  }).catch(() => ({ text: panelText(lastLocale).paneOpenFailed(BRAND) }))
 
   // 확인 도구가 hook마다 `.catch`를 보므로 하나씩 적는다(실패해도 숨긴 채로 둔다).
   on('tool.offer', { tool: 'mcp__plugin_heyhed-local_heyhed-addon__heyhed_addon_signal_ticket' }, () => ({
@@ -1192,6 +1838,18 @@ export const register: Register = on => {
     isOffered: false,
   })).catch(() => ({ isOffered: false }))
   on('tool.offer', { tool: 'mcp__plugin_heyhed-local_heyhed-addon__heyhed_addon_qa_messages' }, () => ({
+    isOffered: false,
+  })).catch(() => ({ isOffered: false }))
+  on('tool.offer', { tool: 'mcp__plugin_heyhed-local_heyhed-addon__heyhed_addon_notices' }, () => ({
+    isOffered: false,
+  })).catch(() => ({ isOffered: false }))
+  on('tool.offer', { tool: 'mcp__plugin_heyhed-local_heyhed-addon__heyhed_addon_notices_more' }, () => ({
+    isOffered: false,
+  })).catch(() => ({ isOffered: false }))
+  on('tool.offer', { tool: 'mcp__plugin_heyhed-local_heyhed-addon__heyhed_addon_notice_open' }, () => ({
+    isOffered: false,
+  })).catch(() => ({ isOffered: false }))
+  on('tool.offer', { tool: 'mcp__plugin_heyhed-local_heyhed-addon__heyhed_addon_notices_read' }, () => ({
     isOffered: false,
   })).catch(() => ({ isOffered: false }))
 
@@ -1227,9 +1885,19 @@ export const register: Register = on => {
     } catch {
       // 다시 묻지 못해도 다음 요청부터 숨는다.
     }
-    await $.command.register({ name: 'heyhed-panel', description: 'HEYHED 대화목록 열기 (질의응답 대화 · 알림)' }).catch(() => undefined)
     $.clock.every(1500, () => takePending($))
     void run($).catch(() => {})
+    // 이전 판이 남긴 문장(지금은 까닭을 값으로 든다)은 버리고, 대화·알림이 열려 있으면 다시 묻는다.
+    const old = (value: string | null): boolean => value !== null && value !== INBOX_FAILED && !isPanelProblem(value)
+    if (old((await read($, qa)).problem) || old((await read($, inbox)).problem)) {
+      await update($, qa, cur => (old(cur.problem) ? { ...cur, problem: null } : cur))
+      await update($, inbox, cur => (old(cur.problem) ? { ...cur, problem: null } : cur))
+      if (await paneIsOpen($)) void loadPanel($)
+    }
+    // 명령의 설명은 등록할 때의 언어로 남는다. 그래서 언어를 먼저 읽는다(남겨 둔 계정의 언어 → 이 컴퓨터의 언어).
+    // 수신 프로그램은 위에서 이미 띄웠다. 운영체제에 언어를 묻는 동안 알림이 늦어지지 않게 하려는 것이다.
+    await loadLang($).catch(() => undefined)
+    await $.command.register({ name: 'heyhed-panel', description: panelText(await localeNow($)).commandNote(BRAND) }).catch(() => undefined)
     return started
   })
 }

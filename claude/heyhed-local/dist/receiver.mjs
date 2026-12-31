@@ -5044,6 +5044,24 @@ function tryLock(path, pid = process.pid) {
 // src/core/notice.ts
 import { mkdirSync as mkdirSync2, readFileSync as readFileSync3, renameSync as renameSync2, statSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { dirname as dirname3, join as join3 } from "node:path";
+
+// src/core/panel-view.ts
+function serverUrl(value) {
+  if (typeof value !== "string") return null;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return null;
+  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") return null;
+  const out = `${url.origin}${url.pathname}`.replace(/\/+$/, "");
+  return /^[A-Za-z0-9.:/[\]_~%-]+$/.test(out) ? out : null;
+}
+
+// src/core/notice.ts
 function reasonOf(refusal) {
   if (refusal === "receiver:trouble") return "realtime-unreachable";
   if (refusal === "tool:environment_logged_out" || refusal === "tool:environment_not_connected" || refusal === "tool:environment_expired") return "logged-out";
@@ -5337,22 +5355,6 @@ function connectRealtime(first, accessToken) {
       client.disconnect();
     }
   };
-}
-
-// src/core/panel-view.ts
-function serverUrl(value) {
-  if (typeof value !== "string") return null;
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return null;
-  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") return null;
-  const out = `${url.origin}${url.pathname}`.replace(/\/+$/, "");
-  return /^[A-Za-z0-9.:/[\]_~%-]+$/.test(out) ? out : null;
 }
 
 // src/core/ticket.ts

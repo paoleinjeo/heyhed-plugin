@@ -5043,7 +5043,7 @@ async function openAppServer(codex2, folder, clientVersion) {
         }
         if (result?.isError) {
           const code = body?.error;
-          return { ok: false, reason: `tool:${typeof code === "string" ? code : "unknown"}` };
+          return { ok: false, reason: `tool:${typeof code === "string" ? code : "unreachable"}` };
         }
         return body ? { ok: true, value: body } : { ok: false, reason: "tool:empty" };
       } catch (error) {
@@ -5151,6 +5151,27 @@ function tryLock(path, pid = process.pid) {
 // src/core/notice.ts
 import { mkdirSync as mkdirSync2, readFileSync as readFileSync3, renameSync as renameSync2, statSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { dirname as dirname3, join as join3 } from "node:path";
+
+// src/core/panel-view.ts
+function serverUrl(value) {
+  if (typeof value !== "string") return null;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return null;
+  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") return null;
+  const out = `${url.origin}${url.pathname}`.replace(/\/+$/, "");
+  return /^[A-Za-z0-9.:/[\]_~%-]+$/.test(out) ? out : null;
+}
+function toPanelLocale(value) {
+  return value === "ko" || value === "en" ? value : null;
+}
+
+// src/core/notice.ts
 function reasonOf(refusal) {
   if (refusal === "receiver:trouble") return "realtime-unreachable";
   if (refusal === "tool:environment_logged_out" || refusal === "tool:environment_not_connected" || refusal === "tool:environment_expired") return "logged-out";
@@ -5164,6 +5185,7 @@ var noticeDir = (app, home2) => join3(pluginHome(app, home2), "notice");
 var statePath = (app, folderId2, home2) => join3(noticeDir(app, home2), `${folderId2}.json`);
 var askPath = (app, folderId2, home2) => join3(noticeDir(app, home2), `${folderId2}.ask`);
 var unreadPath = (app, home2) => join3(noticeDir(app, home2), "unread.json");
+var localePath = (app, home2) => join3(noticeDir(app, home2), "locale.json");
 function writeJson(path, value) {
   try {
     mkdirSync2(dirname3(path), { recursive: true, mode: 448 });
@@ -5172,6 +5194,19 @@ function writeJson(path, value) {
     renameSync2(temp, path);
   } catch {
   }
+}
+function readAccountLocale(path) {
+  try {
+    return toPanelLocale(JSON.parse(readFileSync3(path, "utf8")).locale);
+  } catch {
+    return null;
+  }
+}
+function noteAccountLocale(path, answer) {
+  if (!answer || typeof answer !== "object" || !("viewer_locale" in answer)) return;
+  const locale = toPanelLocale(answer.viewer_locale);
+  if (readAccountLocale(path) === locale) return;
+  writeJson(path, { locale, at: (/* @__PURE__ */ new Date()).toISOString() });
 }
 function changedAt(path) {
   try {
@@ -5455,22 +5490,6 @@ function connectRealtime(first, accessToken) {
   };
 }
 
-// src/core/panel-view.ts
-function serverUrl(value) {
-  if (typeof value !== "string") return null;
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) return null;
-  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") return null;
-  const out = `${url.origin}${url.pathname}`.replace(/\/+$/, "");
-  return /^[A-Za-z0-9.:/[\]_~%-]+$/.test(out) ? out : null;
-}
-
 // src/core/ticket.ts
 var nonEmpty = (value) => typeof value === "string" && value.length > 0;
 function parseTicket(value) {
@@ -5496,7 +5515,7 @@ var APP = "codex";
 var PLUGIN_NAME = LOCAL_PLUGIN;
 var TICKET_TOOL = "heyhed_addon_signal_ticket";
 var UNREAD_TOOL = "heyhed_addon_unread_count";
-var VERSION = true ? "0.2.27" : "dev";
+var VERSION = true ? "0.2.34" : "dev";
 var arg = (name) => {
   const at = process.argv.indexOf(`--${name}`);
   return at > 0 ? process.argv[at + 1] ?? "" : "";
@@ -5580,6 +5599,7 @@ async function askUnread(why2) {
       return;
     }
     const answer = await found.rpc.call(found.server, UNREAD_TOOL, { environment_id: ids.environment_id });
+    if (answer.ok) noteAccountLocale(localePath("codex"), answer.value);
     const count = answer.ok ? answer.value.unread_count : void 0;
     if (!answer.ok || typeof count !== "number") {
       const reason = answer.ok ? "bad-answer" : answer.reason;
